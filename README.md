@@ -46,13 +46,17 @@ The MVP is one deployable service. The code is organized so checks and storage c
 ## Materials
 
 - Investor overview: docs/INVESTOR_OVERVIEW.md
-- Requirements mapped to the source plan: docs/PRODUCT_REQUIREMENTS.md
-- Architecture and threat model: docs/ARCHITECTURE.md
+- Product requirements: PRD.md
+- UX and design system: DESIGN.md
+- Architecture and threat model: ARCHITECTURE.md
+- Database model and operations: DATABASE.md
+- HTTP API contract: API.md
+- Coding agent rules: AGENTS.md
+- Ordered implementation plan: IMPLEMENTATION_PLAN.md
 - Gated roadmap: docs/ROADMAP.md
 - Validation and sales playbook: docs/GO_TO_MARKET.md
 - Privacy and security notes: docs/PRIVACY_SECURITY.md
 - Configuration: docs/CONFIGURATION.md
-- API reference: docs/API.md
 - Founder workbook: docs/FOUNDER_WORKBOOK.md
 - Source plan interpretation: docs/SOURCE_PLAN.md
 
