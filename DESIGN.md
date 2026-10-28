@@ -152,3 +152,91 @@ Target WCAG 2.2 AA for the user-facing experience.
 ### Missing report
 
 Use the same typography, palette, and header. Provide a concise explanation and clear route home. Never expose raw exceptions, database values, or UUID enumeration hints.
+
+## Content and information hierarchy
+
+### Voice
+
+- Calm, direct, and specific. Prefer “The response did not include this header” to “Your site is vulnerable.”
+- Explain what the check observed, why it may matter, and what a user can do next.
+- Separate an observed fact from interpretation. Use “may,” “appears,” or “could not confirm” when the check is incomplete.
+- Do not imply that a finding is exploitable, that a report is comprehensive, or that a score guarantees safety.
+- Keep technical names where they help the site maintainer, but explain them in the accompanying sentence.
+
+### Reading order
+
+1. What the product does and who may use it.
+2. What the visitor must confirm before a scan.
+3. Scan progress or error state.
+4. Report identity, time, and summary score.
+5. Findings, ordered by severity and then stable check order.
+6. Remediation and who may be able to do it.
+7. Privacy and limitations, plus export/share controls.
+
+Avoid hiding essential limitations in a footer or behind a tooltip. Details that affect whether a visitor should scan, share a report, or interpret a score must be visible at the decision point.
+
+## Component behavior details
+
+### URL field and consent
+
+- Show a complete example, such as `https://yourbusiness.in`, but do not use placeholder text as the only label.
+- Allow the browser's native URL input behavior while explaining that the server performs the authoritative safety checks.
+- Display consent as a separate, unchecked control. The label must remain understandable when read by itself and include the authorization requirement and passive/public scope.
+- Do not submit until the consent control is checked. On server rejection, preserve the address when safe and keep consent unchecked if the user reloads or begins a new scan.
+
+### Primary and secondary buttons
+
+- The scan action is the only primary action in the initial viewport.
+- Make the entire primary action a button, not a text-only click target.
+- Keep download and copy controls visually secondary and visually distinct from the scan action.
+- Disabled state must remain readable and must not be the only indication that work is in progress.
+- A control with a pending operation must not trigger a second scan on repeated clicks or keyboard activation.
+
+### Report summary and score
+
+- The score value, denominator, and grade are visible text, not encoded only in a circular graphic.
+- Display scan time and duration in human-readable form; retain an unambiguous machine-readable timestamp for API consumers.
+- Do not use a green ring, checkmark, badge, or “good” label to imply certification.
+- If the score cannot be calculated, show that the summary is unavailable and continue to show any valid findings rather than inventing a score.
+
+### Finding severity and confidence
+
+- Use the labels Critical, High, Medium, Low, and Informational exactly and consistently.
+- Severity expresses the product's prioritization guidance; confidence expresses how strongly the bounded check supports that observation. They are different attributes.
+- A low-confidence result should state the relevant limitation and should not be styled as a confirmed vulnerability.
+- Do not rely on red/amber/green alone. Include text and, if an icon is used, a name or adjacent label.
+
+### Notifications and live updates
+
+- Use one polite status region for progress and completion; use an appropriate alert for blocking failures.
+- Keep announced messages concise. Do not announce every internal check or network request.
+- Preserve focus and reading position unless a user action makes moving focus necessary.
+- Avoid a success toast that disappears before a screen-reader user can read it. The report itself should remain visible.
+
+## Layout and responsive rules
+
+The current app uses breakpoints around 800 px and 480 px. Keep the layout content-driven and revise these values only when real content requires it.
+
+| Viewport | Layout guidance |
+| --- | --- |
+| Wide desktop, 1,100 px and above | Two-column hero; form card around 340–440 px; report score column around 220–260 px beside a wider findings region; main content no wider than about 1,180 px. |
+| Tablet, 800–1,099 px | Stack hero when either column becomes cramped; keep the form at a comfortable reading width; keep report actions grouped and findings full-width. |
+| Mobile, 481–799 px | Single-column flow; stack score above findings; allow report actions to wrap without changing their order. |
+| Narrow mobile, 320–480 px | 18–20 px page gutters; single-column cards; no clipped labels or sideways scrolling; consent text and buttons remain usable. |
+
+Do not reorder content visually in a way that conflicts with DOM/keyboard reading order. At 200% zoom, users must still be able to complete the scan and read the report without horizontal scrolling.
+
+## Visual and interaction QA checklist
+
+Before a user-facing release, verify:
+
+- Brand, text, links, cards, form controls, severity labels, and status copy use the defined tokens and typography roles.
+- Text and non-text contrast meet their accessibility requirements in default, hover, focus, disabled, and error states.
+- Every action is available by keyboard; focus is visible and not obscured by sticky content.
+- The consent label, scan progress, server errors, report-ready message, and clipboard outcome are announced appropriately.
+- The layout works at 320 px, 768 px, 1,280 px, and 200% zoom.
+- Reduced-motion settings suppress nonessential smooth scroll/spinner motion.
+- Empty findings, partial/low-confidence findings, invalid URLs, rate limits, unavailable targets, unknown report links, and clipboard failure remain understandable.
+- No unapproved logos, testimonials, fabricated metrics, “secure” badge, or certification claim has been introduced.
+
+These are design acceptance requirements; the existing UI has not yet been independently audited against this checklist.

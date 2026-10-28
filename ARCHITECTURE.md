@@ -153,3 +153,169 @@ Do not describe the application as production-ready until these gaps are address
 ## Future scalability path
 
 Only after validated product demand: add a durable database and migrations, authenticated ownership/report access, strict outbound egress enforcement, durable distributed rate limits, retention/deletion workflow, queue-backed scans, monitoring, backups, and operational runbooks. Reassess service boundaries at that point rather than pre-building microservices now.
+
+## Detailed component responsibilities
+
+### Application and routes — `kavachscan/main.py`
+
+- Construct the FastAPI application and initialize the SQLite schema in the application lifespan.
+- Serve the landing page and the static asset directory from the same origin as the API.
+- Define the request model and perform API-level checks for consent and input length/type.
+- Apply the current in-memory rolling-hour scan limiter based on the client address observed by the ASGI request.
+- Coordinate target validation, scan execution, score calculation, report assembly, and persistence.
+- Provide health, create-scan, report-read, and JSON-export endpoints.
+
+The route currently performs the full scan synchronously. An HTTP request remains open during outbound operations; this is simple for local evaluation but has finite worker capacity and no queue or total-request scheduler.
+
+### Target validation and checks — `kavachscan/checks.py`
+
+- Normalize a missing scheme to HTTPS, lowercase and normalize the hostname, reject URL credentials, query strings, IP literals, unsupported schemes, nonstandard ports, and non-public host answers.
+- Resolve the host and reject any returned address that is not globally routable.
+- Use HTTP with certificate verification enabled, proxy environment settings disabled, bounded response-body inspection (up to 128 KiB), and no automatic redirect following.
+- Revalidate each redirect, stop after a small fixed number of hops, and reject redirects to another domain.
+- Check selected HTTP headers/cookie flags, HTTPS, a public certificate handshake and expiry, legacy TLS negotiation, limited page hints, and a small set of DNS record types.
+- Use short DNS lookup lifetimes and per-operation network timeouts. A failure in one check may result in a partial report; each result must remain qualified by its confidence and limitations.
+
+DNS answers are checked before requests, but the current HTTP/TLS libraries resolve the name again when opening the socket. The validated IP is not pinned to the connection. This leaves a DNS rebinding/time-of-check/time-of-use gap and is a material blocker to unrestricted public exposure. Add network-level egress restrictions as a separate defense.
+
+### Scoring — `kavachscan/scoring.py`
+
+- Use deterministic severity deductions from a starting score of 100.
+- Clamp the result to 0–100 and map it to A/B/C/D/F grade bands.
+- Informational signals have zero weight; an informational finding does not reduce the score.
+- This score summarizes the rules in code. It is not calibrated against a threat model, breach outcomes, industry baseline, or compliance standard.
+
+### Persistence — `kavachscan/storage.py`
+
+- Resolve the SQLite path from `KAVACHSCAN_DATA_DIR` and create its directory when needed.
+- Open short-lived SQLite connections with row mappings and foreign keys enabled.
+- Initialize the two-table schema and finding lookup index idempotently during startup.
+- Insert one scan and all findings in a transaction; fetch a scan and its findings by UUID for report/export responses.
+- No list/search endpoint, user ownership table, migration version table, cleanup job, or backup job exists.
+
+### Browser interface — `kavachscan/static/`
+
+- `index.html` defines the landing page and report container.
+- `styles.css` contains the current responsive visual rules.
+- `app.js` posts the scan form, renders the report, copies the bearer link, downloads JSON, and attempts to reload a report referenced in the URL hash.
+- Server-provided finding strings are escaped before markup interpolation. Keep untrusted report fields escaped or render them as text.
+- Current report-link failure handling is minimal; a missing/invalid hash may leave the report area blank. A stable not-found state is a product requirement and future implementation task.
+
+## Trust boundaries and data handling
+
+| Boundary | Input or capability | Required handling |
+| --- | --- | --- |
+| Browser → API | Untrusted URL, consent boolean, report UUID | Validate server-side; never treat UI validation as a security control |
+| API → target network | User-supplied public hostname and redirects | Enforce public-address checks at each hop, timeouts, size/count caps, TLS verification, and independent egress filtering |
+| API → DNS resolver | Hostname and small set of DNS queries | Bound query types and resolver lifetime; do not use results as ownership proof |
+| API → SQLite | Scan metadata and generated findings | Parameterized SQL, FK enforcement, transactional write, restricted file access |
+| Report UUID → caller | Bearer capability | Keep high entropy, avoid logging and third-party disclosure, communicate that sharing grants access |
+| Operator → runtime/database | Deployment and persisted report data | Least-privilege access, protected storage, backups and retention policy before real customer use |
+
+No secrets are required by the current app. If future integrations add credentials, they must be introduced via a secret store/environment injection at deployment, never in Git, browser code, container layers, or diagnostic output.
+
+## Scan lifecycle and partial results
+
+```mermaid
+sequenceDiagram
+    actor Visitor
+    participant UI as Browser UI
+    participant API as FastAPI
+    participant Check as Scanner
+    participant DNS as DNS/Target
+    participant DB as SQLite
+    Visitor->>UI: Enter URL and affirm permission
+    UI->>API: POST /api/scans
+    API->>API: Validate shape, consent, and hourly limit
+    API->>Check: Validate public target and run bounded checks
+    Check->>DNS: Resolve public records and connect to target
+    DNS-->>Check: HTTP/TLS/DNS observations
+    Check-->>API: Findings with confidence/limitations
+    API->>API: Compute score and grade
+    API->>DB: Store scan and findings in one transaction
+    DB-->>API: Commit
+    API-->>UI: Return report JSON
+    UI-->>Visitor: Render point-in-time report
+```
+
+If target checks fail in a way the scanner can represent, it may return a report containing a low-confidence finding rather than a total API failure. If the request cannot be safely processed, it returns a client-safe error. Persistence failure occurs after scanning and should not result in a partial record; the current handler does not yet map storage exceptions to a dedicated API error response.
+
+## Configuration and startup behavior
+
+Current environment variables are documented in `docs/CONFIGURATION.md`. They are read from the process environment; there is no automatic `.env` loader. The application currently converts timeout, scan-limit, and user-agent values at use time rather than validating all values in one startup settings object.
+
+For any deployment:
+
+- Validate numeric settings as positive, reasonable values before accepting traffic.
+- Avoid trusting forwarded client-IP headers unless a known reverse proxy is configured to overwrite them; otherwise rate-limit identity can be inaccurate or spoofable.
+- Set the scanner user agent to an operational contact before permitted external pilot use.
+- Keep the database directory on persistent storage with permissions limited to the application and authorized operators.
+- Do not expose the debug/reload development server on an untrusted network.
+
+## Error and observability model
+
+| Condition | Current behavior | Operational note |
+| --- | --- | --- |
+| Consent missing/false | HTTP 400 with a user-facing explanation | Do not accept client-side consent alone as proof of identity |
+| Invalid/non-public target | HTTP 422 with a validation detail | Do not include resolved internal addresses or raw DNS data in messages |
+| Scan limit reached | HTTP 429 | Limiter is in-memory and process-local; invalid attempts also consume allowance |
+| Scan operation failure | Generic HTTP 502 from the route | Scanner may also return partial findings for some network failures |
+| Unknown/malformed report ID | HTTP 404 | Deliberately do not distinguish malformed from absent UUID |
+| Persistence/unhandled exception | No dedicated application mapping currently | Ensure production server returns a generic response and logs are access-controlled/redacted; add explicit mapping before pilot |
+
+The health endpoint only proves that the route can respond. There is no structured logging contract, metrics, tracing, error tracker, alerting, readiness probe, or audit log. Keep output logs free of bearer UUIDs, query strings, response bodies, and secrets. Add observability only with a defined data-minimization and retention policy.
+
+## Test boundaries
+
+- Scanner unit tests replace DNS/network dependencies with deterministic fakes.
+- API tests use ASGI transport and isolated temporary SQLite directories.
+- Never run tests against arbitrary public domains. A real-world smoke test must use an owned or expressly authorized fixture and be performed manually under an approved pilot process.
+- For scanner safety changes, include IPv4 and IPv6 private/reserved cases, public DNS answers, resolution changes, every redirect, redirect-count limits, and cross-domain behavior.
+- For database changes, test transaction rollback, foreign-key cascade, UUID parsing, and migration from the immediately prior schema.
+- UI verification covers keyboard operation, responsive widths, loading/error/empty/report states, safe report rendering, and clipboard denial.
+
+## Build and deployment details
+
+### Local development
+
+- Install the package with `pip install -e ".[dev]"` in Python 3.11+.
+- Run `uvicorn kavachscan.main:app --reload` for local iteration.
+- Run `ruff check .` and `pytest -q` before proposing code changes.
+- Local SQLite data defaults to `./data` and is ignored by Git.
+
+### Container workflow
+
+- `Dockerfile` uses Python 3.12 slim, installs the project, creates an unprivileged `appuser`, exposes port 8000, and runs Uvicorn.
+- `docker-compose.yml` maps host port 8000 to the container and mounts a named volume at `/app/data`.
+- Compose is a development/demo convenience, not production infrastructure. It does not configure HTTPS, a reverse proxy, egress policy, backup, healthcheck, monitoring, or secret management.
+
+### CI
+
+GitHub Actions runs on pushes to `main` and pull requests targeting `main`; it installs the dev extras, runs Ruff and pytest, and requests read-only repository contents permission. It does not build/publish a production image or deploy.
+
+### Production deployment gate
+
+No host, cloud region, domain, database service, key manager, or monitoring vendor is selected. Before external customer onboarding, choose an environment and document:
+
+1. TLS termination, ingress exposure, trusted proxy configuration, and outbound network policy.
+2. Persistent database placement, migrations, encrypted backups, retention, deletion, and tested restore.
+3. Report access policy and protection of report IDs in logs, analytics, referrers, browser history, and support tools.
+4. Abuse controls, request concurrency and total scan deadline, process sizing, and overload behavior.
+5. Safe health/readiness checks, error monitoring, actionable alerts, incident response, and rollback.
+6. Privacy terms, subprocessors/data location, and legally reviewed customer-facing claims.
+
+Do not call the service production-ready until the selected deployment's configuration and controls are independently verified.
+
+## Architectural decisions and consequences
+
+| Decision | MVP choice | Consequence |
+| --- | --- | --- |
+| Service topology | One FastAPI process | Easy to run; synchronous scans and local limiter constrain concurrency and scale |
+| Frontend | Static same-origin HTML/CSS/JS | Minimal build tooling; richer app workflows may eventually justify a frontend framework |
+| Database | SQLite | No separate service; single-host operational and concurrency constraints |
+| Report access | Random UUID bearer link | No signup friction; anyone with the URL can read the report |
+| Scanner | Narrow custom checks using standard libraries | Small footprint; scanner safety and network behavior remain the application's responsibility |
+| Integrations | None | No third-party data sharing or credential management in MVP |
+| Migration strategy | Idempotent initial DDL only | Safe for creating a fresh database, not changing an existing production schema |
+
+Revisit a decision only when customer evidence, risk, or operating scale makes its current consequence unacceptable. Document the alternative, trade-offs, and migration plan before changing the architecture.
