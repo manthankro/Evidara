@@ -119,7 +119,7 @@ No report listing, search, pagination, or filtering endpoint exists in MVP.
 - `POST /api/scans` default limit: five scans per observed client IP per rolling hour.
 - Current implementation stores counters in process memory; counts reset on restart and are not shared across replicas.
 - Network-operation timeout default: eight seconds, configurable by environment.
-- HTTP response body inspection is capped; redirects are limited and revalidated. DNS lookups have bounded resolver lifetimes.
+- HTTP response body inspection is capped; redirects are limited and revalidated. Target HTTP/TLS TCP connections are pinned to that request's validated public DNS addresses while hostname-based TLS verification remains enabled. DNS lookups have bounded resolver lifetimes.
 - Invalid attempts may consume rate-limit allowance because the current limiter runs before target validation.
 - Do not expose a multi-instance public service until durable rate limiting, concurrency caps, and egress controls are designed.
 

@@ -2,6 +2,7 @@ const form = document.querySelector("#scan-form");
 const message = document.querySelector("#form-message");
 const submit = document.querySelector("#submit-button");
 const reportSection = document.querySelector("#report-section");
+const reportError = document.querySelector("#report-error");
 const findingsRoot = document.querySelector("#findings");
 
 function esc(value) {
@@ -9,11 +10,13 @@ function esc(value) {
 }
 
 function renderReport(report) {
+  reportError.hidden = true;
   document.querySelector("#report-title").textContent = report.domain;
   document.querySelector("#report-meta").textContent = `Scanned ${new Date(report.created_at).toLocaleString()} · ${report.elapsed_ms} ms`;
   document.querySelector("#score").textContent = report.score;
   document.querySelector("#grade-label").textContent = `Grade ${report.grade}`;
-  document.querySelector("#finding-count").textContent = `${report.findings.length} findings`;
+  const findingCount = report.findings.length;
+  document.querySelector("#finding-count").textContent = findingCount === 0 ? "No findings returned" : `${findingCount} findings`;
   document.querySelector("#export-link").href = `/api/scans/${report.id}/export.json`;
   findingsRoot.innerHTML = report.findings.map((item) => `
     <article class="finding ${esc(item.severity)}">
@@ -28,26 +31,50 @@ function renderReport(report) {
     catch { message.textContent = "Copy was unavailable in this browser."; }
   };
   history.replaceState(null, "", `/#report=${report.id}`);
-  reportSection.scrollIntoView({behavior:"smooth", block:"start"});
+  const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  reportSection.scrollIntoView({behavior:reduceMotion ? "auto" : "smooth", block:"start"});
+}
+
+function showReportError(messageText) {
+  document.querySelector("#report-error-message").textContent = messageText;
+  reportError.hidden = false;
+  const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  reportError.scrollIntoView({behavior:reduceMotion ? "auto" : "smooth", block:"start"});
 }
 
 form.addEventListener("submit", async (event) => {
   event.preventDefault();
   message.textContent = "Checking public settings. This usually takes under a minute…";
   submit.disabled = true;
+  submit.setAttribute("aria-busy", "true");
   submit.innerHTML = '<span class="spinner"></span> Checking…';
   try {
     const response = await fetch("/api/scans", {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({url:form.url.value, consent:document.querySelector("#consent").checked})});
-    const payload = await response.json();
-    if (!response.ok) throw new Error(payload.detail || "The scan could not be completed.");
+    let payload = {};
+    try { payload = await response.json(); } catch { /* Use the safe generic message below. */ }
+    if (!response.ok) {
+      const detail = typeof payload.detail === "string" ? payload.detail : "The scan could not be completed. Check the address and try again.";
+      throw new Error(detail);
+    }
     message.textContent = "Your report is ready.";
     renderReport(payload);
-  } catch (error) { message.textContent = error.message; }
-  finally { submit.disabled = false; submit.innerHTML = 'Run my free scan <span>→</span>'; }
+  } catch (error) {
+    message.textContent = error instanceof TypeError
+      ? "We could not reach KavachScan. Check your connection and try again."
+      : error.message;
+  }
+  finally { submit.disabled = false; submit.removeAttribute("aria-busy"); submit.innerHTML = 'Run my free scan <span>→</span>'; }
 });
 
 const reportId = new URLSearchParams(location.hash.slice(1)).get("report");
 if (reportId) {
-  fetch(`/api/scans/${encodeURIComponent(reportId)}`).then((response) => response.ok ? response.json() : null)
-    .then((report) => report && renderReport(report)).catch(() => {});
+  fetch(`/api/scans/${encodeURIComponent(reportId)}`)
+    .then(async (response) => {
+      if (!response.ok) {
+        showReportError("This report could not be found. Check the link or return to the home page.");
+        return;
+      }
+      renderReport(await response.json());
+    })
+    .catch(() => showReportError("We could not reach KavachScan. Check your connection and try again."));
 }

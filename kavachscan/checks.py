@@ -11,6 +11,7 @@ from urllib.parse import urljoin, urlparse
 import dns.exception
 import dns.flags
 import dns.resolver
+import httpcore
 import httpx
 
 
@@ -21,17 +22,106 @@ def finding(check_id: str, severity: str, title: str, explanation: str, fix: str
 
 
 def public_addresses(host: str) -> list[str]:
-    try:
-        infos = socket.getaddrinfo(host, None, type=socket.SOCK_STREAM)
-    except (OSError, socket.gaierror):
-        return []
-    addresses = sorted({item[4][0] for item in infos})
-    import ipaddress
+    addresses: set[str] = set()
+    for record_type in ("A", "AAAA"):
+        try:
+            answer = dns.resolver.resolve(host, record_type, lifetime=3, raise_on_no_answer=False)
+        except dns.exception.DNSException:
+            continue
+        if answer.rrset:
+            addresses.update(str(record) for record in answer)
+    addresses = sorted(addresses)
     for raw in addresses:
         address = ipaddress.ip_address(raw.split("%", 1)[0])
         if not address.is_global:
             raise ValueError("The site resolves to a non-public network address and cannot be scanned.")
     return addresses
+
+
+def _connect_public(port: int, addresses: list[str], timeout: float) -> socket.socket:
+    """Connect only to addresses already checked as globally routable."""
+    last_error: OSError | None = None
+    for address in addresses:
+        try:
+            return socket.create_connection((address, port), timeout=timeout)
+        except OSError as exc:
+            last_error = exc
+    if last_error:
+        raise last_error
+    raise OSError("No validated public address is available.")
+
+
+class _PinnedNetworkBackend(httpcore.SyncBackend):
+    """Resolve HTTP connections only through the address set validated for a request."""
+
+    def __init__(self, host: str, addresses: list[str]) -> None:
+        self.host = host.encode("idna").decode("ascii").lower().rstrip(".")
+        self.addresses = addresses
+
+    def connect_tcp(self, host: str, port: int, timeout: float | None = None,
+                    local_address: str | None = None,
+                    socket_options: object = None) -> httpcore.NetworkStream:
+        requested_host = host.encode("idna").decode("ascii").lower().rstrip(".")
+        if requested_host != self.host:
+            raise OSError("The HTTP connection host does not match the validated host.")
+        last_error: OSError | None = None
+        for address in self.addresses:
+            try:
+                return super().connect_tcp(address, port, timeout, local_address, socket_options)
+            except OSError as exc:
+                last_error = exc
+        if last_error:
+            raise last_error
+        raise OSError("No validated public address is available.")
+
+
+class _CoreResponseStream(httpx.SyncByteStream):
+    def __init__(self, response: httpcore.Response) -> None:
+        self.response = response
+
+    def __iter__(self):
+        yield from self.response.iter_stream()
+
+    def close(self) -> None:
+        self.response.close()
+
+
+class _PinnedHTTPTransport(httpx.BaseTransport):
+    """Small HTTPX adapter that preserves hostname TLS checks while pinning TCP."""
+
+    def __init__(self, host: str, addresses: list[str]) -> None:
+        self.pool = httpcore.ConnectionPool(
+            ssl_context=ssl.create_default_context(),
+            max_connections=1,
+            max_keepalive_connections=0,
+            retries=0,
+            network_backend=_PinnedNetworkBackend(host, addresses),
+        )
+
+    def handle_request(self, request: httpx.Request) -> httpx.Response:
+        core_request = httpcore.Request(
+            method=request.method,
+            url=httpcore.URL(
+                scheme=request.url.raw_scheme,
+                host=request.url.raw_host,
+                port=request.url.port,
+                target=request.url.raw_path,
+            ),
+            headers=request.headers.raw,
+            content=request.stream,
+            extensions=request.extensions,
+        )
+        response = self.pool.handle_request(core_request)
+        return httpx.Response(
+            status_code=response.status,
+            headers=response.headers,
+            stream=_CoreResponseStream(response),
+            extensions=response.extensions,
+            request=request,
+        )
+
+    def close(self) -> None:
+        self.pool.close()
 
 
 def validate_target(url: str) -> str:
@@ -80,7 +170,8 @@ def _has_dnssec_key(name: str) -> bool:
         return False
 
 
-def _supports_legacy_tls(host: str, port: int, version: ssl.TLSVersion, timeout: float) -> bool:
+def _supports_legacy_tls(host: str, port: int, version: ssl.TLSVersion,
+                         timeout: float, addresses: list[str]) -> bool:
     """Try a TLS handshake only; never send application data over legacy TLS."""
     try:
         context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
@@ -92,7 +183,7 @@ def _supports_legacy_tls(host: str, port: int, version: ssl.TLSVersion, timeout:
             context.set_ciphers("DEFAULT:@SECLEVEL=0")
         except ssl.SSLError:
             pass
-        with (socket.create_connection((host, port), timeout=timeout) as sock,
+        with (_connect_public(port, addresses, timeout) as sock,
               context.wrap_socket(sock, server_hostname=host)):
             return True
     except (OSError, ssl.SSLError, ValueError):
@@ -105,10 +196,12 @@ def _http(url: str, timeout: float, user_agent: str) -> tuple[httpx.Response | N
     headers = {"User-Agent": user_agent, "Accept": "text/html,*/*;q=0.1", "Accept-Encoding": "identity"}
     for _ in range(4):
         parsed = urlparse(current)
-        public_addresses(parsed.hostname or "")
+        host = parsed.hostname or ""
+        addresses = public_addresses(host)
         try:
-            with (httpx.Client(timeout=timeout, follow_redirects=False, verify=True,
-                               trust_env=False, headers=headers) as client,
+            transport = _PinnedHTTPTransport(host, addresses)
+            with (httpx.Client(timeout=timeout, follow_redirects=False, trust_env=False,
+                               headers=headers, transport=transport) as client,
                   client.stream("GET", current, headers={"Range": "bytes=0-131071"}) as streamed):
                 body = bytearray()
                 for chunk in streamed.iter_raw():
@@ -189,8 +282,9 @@ def run_checks(url: str, timeout: float, user_agent: str) -> list[dict]:
                 "Keep WordPress core, themes, and plugins maintained.", "Website developer", "medium"))
         security_url = f"{final_scheme}://{host}/.well-known/security.txt"
         try:
-            public_addresses(host)
-            with httpx.Client(timeout=timeout, follow_redirects=False, verify=True, trust_env=False,
+            addresses = public_addresses(host)
+            with httpx.Client(timeout=timeout, follow_redirects=False, trust_env=False,
+                              transport=_PinnedHTTPTransport(host, addresses),
                               headers={"User-Agent": user_agent}) as client:
                 sec = client.head(security_url)
             if sec.status_code >= 400:
@@ -231,9 +325,10 @@ def run_checks(url: str, timeout: float, user_agent: str) -> list[dict]:
             "The DNS lookup did not return a DNSSEC key. DNSSEC may be disabled or the resolver may not expose the record.",
             "Ask the domain provider whether DNSSEC is enabled and validated.", "Domain administrator", "low"))
 
+    addresses = public_addresses(host)
     try:
         context = ssl.create_default_context()
-        with (socket.create_connection((host, parsed.port or 443), timeout=timeout) as sock,
+        with (_connect_public(parsed.port or 443, addresses, timeout) as sock,
               context.wrap_socket(sock, server_hostname=host) as tls):
             cert = tls.getpeercert()
         expires = datetime.strptime(cert["notAfter"], "%b %d %H:%M:%S %Y %Z").replace(tzinfo=UTC)
@@ -255,7 +350,7 @@ def run_checks(url: str, timeout: float, user_agent: str) -> list[dict]:
             "Ask the hosting provider to check the certificate, hostname, and certificate chain.", "Website developer", "medium"))
     legacy_versions = []
     for version, label in ((ssl.TLSVersion.TLSv1, "TLS 1.0"), (ssl.TLSVersion.TLSv1_1, "TLS 1.1")):
-        if _supports_legacy_tls(host, parsed.port or 443, version, timeout):
+        if _supports_legacy_tls(host, parsed.port or 443, version, timeout, addresses):
             legacy_versions.append(label)
     if legacy_versions:
         findings.append(finding("legacy_tls", "high", "Older TLS protocol is enabled",

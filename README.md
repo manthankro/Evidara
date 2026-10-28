@@ -184,7 +184,7 @@ KavachScan is a local MVP foundation for controlled evaluation, not a public cus
 
 | Area | Current state | Before a customer pilot |
 | --- | --- | --- |
-| Target safety | DNS answers and redirects are checked, but the validated IP is not pinned to the eventual connection. | Close DNS rebinding/time-of-check gaps and enforce outbound network restrictions. |
+| Target safety | HTTP and TLS connections are pinned to validated public DNS answers; redirects are revalidated. | Configure independent outbound network restrictions for deployment. |
 | Authorization | Consent is a self-attestation; ownership is not verified. | Decide how to verify targets for paid, recurring, or higher-volume scans. |
 | Report privacy | Anyone with the UUID can read and export; no expiry or revocation. | Choose bearer links, expiring links, or authenticated access. |
 | Abuse control | Five scans per client IP per hour in a process-local in-memory limiter. | Define concurrency limits and durable/shared rate limits for the selected hosting setup. |

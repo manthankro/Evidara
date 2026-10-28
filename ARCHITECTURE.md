@@ -17,6 +17,7 @@
 | Runtime | Python 3.11+ | Existing project minimum and straightforward deployment |
 | Web/API | FastAPI + Pydantic | Existing typed request validation, OpenAPI support, and single-process service |
 | HTTP/TLS/DNS checks | httpx, Python `ssl`/`socket`, dnspython | Existing bounded public checks; avoid adding a scanner framework |
+| Pinned HTTP transport | httpcore | Connects to the request's validated public IPs while retaining hostname-based TLS verification |
 | Browser UI | Static HTML, CSS, and vanilla JavaScript | Product is a small form/report flow; no client framework is justified yet |
 | Persistence | SQLite | Appropriate for local MVP and one application instance |
 | Quality | pytest and Ruff | Existing unit/integration test and lint setup |
@@ -35,7 +36,7 @@ Browser (HTML/CSS/JS)
   └── JSON over same-origin HTTP
        └── FastAPI routes and Pydantic validation
             ├── Target validation and bounded scanner
-            │    ├── Public HTTP/TLS requests
+            │    ├── HTTP/TLS connections pinned to validated public IPs
             │    └── Public DNS queries
             ├── Finding scoring
             └── SQLite repository
@@ -125,7 +126,7 @@ Use environment variables for data directory, request timeout, scan rate limit, 
 
 ## Security boundaries and known MVP limitations
 
-- **SSRF/egress:** validate domain resolution and each redirect. Current code does not pin the validated address to the eventual connection; DNS rebinding and compromised resolver paths require network-level egress controls before public use.
+- **SSRF/egress:** validate every resolved address and redirect, then pin each target HTTP/TLS TCP connection to that request's validated public address set while retaining hostname-based TLS verification. Independent deployment egress restrictions remain required before public use.
 - **Authorization:** consent is a self-attestation; no independent ownership proof.
 - **Report disclosure:** UUID is a bearer secret; no expiry, revocation, or authentication.
 - **Abuse limits:** in-memory per-process limiter resets on restart and does not coordinate multiple instances.
@@ -170,13 +171,13 @@ The route currently performs the full scan synchronously. An HTTP request remain
 ### Target validation and checks — `kavachscan/checks.py`
 
 - Normalize a missing scheme to HTTPS, lowercase and normalize the hostname, reject URL credentials, query strings, IP literals, unsupported schemes, nonstandard ports, and non-public host answers.
-- Resolve the host and reject any returned address that is not globally routable.
+- Resolve A and AAAA records with a bounded DNS lifetime and reject the target if any returned address is not globally routable.
 - Use HTTP with certificate verification enabled, proxy environment settings disabled, bounded response-body inspection (up to 128 KiB), and no automatic redirect following.
 - Revalidate each redirect, stop after a small fixed number of hops, and reject redirects to another domain.
 - Check selected HTTP headers/cookie flags, HTTPS, a public certificate handshake and expiry, legacy TLS negotiation, limited page hints, and a small set of DNS record types.
 - Use short DNS lookup lifetimes and per-operation network timeouts. A failure in one check may result in a partial report; each result must remain qualified by its confidence and limitations.
 
-DNS answers are checked before requests, but the current HTTP/TLS libraries resolve the name again when opening the socket. The validated IP is not pinned to the connection. This leaves a DNS rebinding/time-of-check/time-of-use gap and is a material blocker to unrestricted public exposure. Add network-level egress restrictions as a separate defense.
+For HTTP and TLS connections to a submitted website, resolve A and AAAA records with a bounded lifetime, validate the full address set, then connect only to those validated IPs. HTTP Host and TLS SNI/certificate verification continue to use the submitted hostname. Each redirect is re-resolved and revalidated. DNS record lookups still use the configured resolver; deployment egress restrictions remain a separate defense against resolver and network-level failures.
 
 ### Scoring — `kavachscan/scoring.py`
 

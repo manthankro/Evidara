@@ -1,7 +1,7 @@
 # KavachScan Implementation Plan
 
 **Planning basis:** `PRD.md`, `DESIGN.md`, `ARCHITECTURE.md`, `DATABASE.md`, `API.md`, and `AGENTS.md`  
-**Status:** Existing MVP foundation is implemented; remaining work is listed as gated tasks.  
+**Status:** MVP foundation is implemented. Target-connection pinning and key report failure states are implemented; deployment controls and manual accessibility/layout review remain.  
 **Last reviewed:** 2026-10-28
 
 ## Phase 0 — Baseline and decisions
@@ -45,11 +45,11 @@ Make public target validation robust against DNS rebinding and time-of-check/tim
 
 ### Tasks
 
-1. Trace how validated DNS addresses are used by HTTP, TLS, DNS, security.txt, and redirect checks.
-2. Design a connection strategy that ensures the destination address used for each connection is among validated public addresses while preserving correct Host/SNI and certificate verification.
-3. Ensure every redirect is revalidated and bounded by the existing redirect limit; preserve rejection of cross-domain redirects.
-4. Define egress firewall/network policy for deployment so private, loopback, link-local, and metadata ranges remain unreachable even if application validation fails.
-5. Avoid putting full URLs, report UUIDs, or target content in logs.
+1. [x] Trace how validated DNS addresses are used by HTTP, TLS, DNS, security.txt, and redirect checks.
+2. [x] Pin HTTP/TLS TCP connections to validated public addresses while preserving hostname-based Host/SNI and certificate verification.
+3. [x] Revalidate every redirect and retain the redirect-count and same-domain restrictions.
+4. [ ] Define egress firewall/network policy for deployment so private, loopback, link-local, and metadata ranges remain unreachable even if application validation fails.
+5. [x] Keep full URLs, report UUIDs, and target content out of application logs.
 
 ### Likely files
 
@@ -69,7 +69,7 @@ Unit tests for public/private IPv4 and IPv6, DNS answers, rebinding between vali
 
 ### Completion criteria
 
-Every network connection uses an address validated as public for that request, tests show unsafe addresses cannot be reached, and deployment requirements document independent egress restrictions.
+Target website HTTP/TLS connections use an address validated as public for that request, focused tests cover the pinned backend, and deployment requirements document independent egress restrictions. Deployment egress policy remains a host-selection task.
 
 ## Phase 2 — Complete user-facing failure and accessibility behavior
 
@@ -79,11 +79,11 @@ Make scan and report states clear, keyboard accessible, and consistent with `DES
 
 ### Tasks
 
-1. Add/verify an explicit missing-report state when a URL hash contains an invalid or unavailable report identifier.
-2. Improve error messages and preserve safe input after validation/network failures.
-3. Ensure the loading status, success, empty findings, clipboard success/failure, and rate-limit messages are announced to assistive technology.
-4. Add visible focus states, reduced-motion behavior, and adequate semantic labels.
-5. Check the layout at 320 px, tablet, desktop, keyboard-only, and 200% zoom.
+1. [x] Add an explicit missing-report state for invalid or unavailable report links.
+2. [x] Improve request/network error messages and preserve entered input after recoverable failures.
+3. [x] Announce loading, success, empty findings, clipboard outcomes, and rate-limit messages through status regions.
+4. [x] Add visible focus states, reduced-motion behavior, and report semantics.
+5. [ ] Check the layout at 320 px, tablet, desktop, keyboard-only, and 200% zoom.
 
 ### Likely files
 
