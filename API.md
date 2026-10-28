@@ -45,7 +45,7 @@ Create and persist a one-off scan.
 
 The service applies the per-client hourly limiter before target scanning. It validates DNS resolution and redirect destinations and rejects cross-domain redirects. Checks are passive and bounded.
 
-**201 behavior:** current implementation returns HTTP 200 on success.
+**Success status:** `200 OK` in the current implementation.
 
 **200 response**
 
