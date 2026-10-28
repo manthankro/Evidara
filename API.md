@@ -1,0 +1,148 @@
+# KavachScan API Specification
+
+**Status:** MVP HTTP contract source of truth  
+**Base path:** same-origin `/api`  
+**Format:** JSON, except static pages and JSON download  
+**Last reviewed:** 2026-10-28
+
+## 1. Conventions
+
+- API is served by the same FastAPI application and origin as the browser UI.
+- Successful API objects use JSON with `Content-Type: application/json`.
+- The MVP has no API key, login, cookie session, or user account. Creating a scan requires a consent declaration; report retrieval requires the UUID bearer link.
+- Do not enable permissive CORS; cross-origin clients are not an MVP requirement.
+- `GET /docs` and OpenAPI schemas are developer surfaces. Review whether they should be disabled or access restricted before public production.
+
+## 2. Endpoints
+
+### `GET /api/health`
+
+Returns basic process status. It does not confirm database write ability or outbound scan availability.
+
+**200 response**
+
+```json
+{"status":"ok","service":"kavachscan"}
+```
+
+### `POST /api/scans`
+
+Create and persist a one-off scan.
+
+**Request**
+
+```json
+{
+  "url": "https://example.in",
+  "consent": true
+}
+```
+
+| Field | Type | Rules |
+| --- | --- | --- |
+| `url` | string | Required; 3–2,048 characters. HTTP/HTTPS only; public hostname; no URL credentials, query parameters, IP literal, or nonstandard port. A scheme-less domain is interpreted as HTTPS by the current implementation. |
+| `consent` | boolean | Required and must be `true`; represents self-attestation that the caller owns the site or has explicit permission and understands scan limits. |
+
+The service applies the per-client hourly limiter before target scanning. It validates DNS resolution and redirect destinations and rejects cross-domain redirects. Checks are passive and bounded.
+
+**201 behavior:** current implementation returns HTTP 200 on success.
+
+**200 response**
+
+```json
+{
+  "id": "00000000-0000-4000-8000-000000000000",
+  "url": "https://example.in",
+  "domain": "example.in",
+  "created_at": "2026-10-28T12:00:00+00:00",
+  "consented_at": "2026-10-28T12:00:00+00:00",
+  "disclosure_version": "2026-10-28-v1",
+  "score": 92,
+  "grade": "A",
+  "elapsed_ms": 840,
+  "findings": [
+    {
+      "check_id": "header_content-security-policy",
+      "severity": "medium",
+      "title": "No Content Security Policy was found",
+      "explanation": "This response did not include a common browser protection header.",
+      "fix": "Ask the developer to define a Content Security Policy that fits the site.",
+      "owner": "Website developer",
+      "confidence": "high"
+    }
+  ]
+}
+```
+
+Score weights: critical 15, high 8, medium 4, low 2, info 0; score is clamped to 0–100. Grades: A ≥90, B ≥80, C ≥70, D ≥60, otherwise F. Results are signals and not proof of exploitability or compliance.
+
+**Errors**
+
+| Status | Meaning |
+| --- | --- |
+| `400` | Consent is not `true` |
+| `422` | Invalid request fields, invalid URL, or unsafe/non-public destination |
+| `429` | Per-client hourly scan limit reached |
+| `502` | Scan could not complete safely; internal exception detail is not returned |
+
+FastAPI request validation errors use its standard 422 JSON validation body. Application errors use `{"detail":"..."}`. Clients should not rely on exact prose for branching.
+
+### `GET /api/scans/{scan_id}`
+
+Retrieve a report. `scan_id` must be a UUID string. Possession of the UUID grants access; no user identity is checked.
+
+**200 response:** same shape as `POST /api/scans` success.
+
+**404 response** for malformed or unknown UUID:
+
+```json
+{"detail":"Report not found."}
+```
+
+### `GET /api/scans/{scan_id}/export.json`
+
+Download the same report JSON. Response includes an attachment filename `kavachscan-{scan_id}.json`. It uses the same UUID bearer-link access rule and 404 behavior as report retrieval.
+
+## 3. Pagination and filtering
+
+No report listing, search, pagination, or filtering endpoint exists in MVP.
+
+## 4. External services, webhooks, and AI
+
+- No commercial external API is integrated.
+- Scanner makes bounded outbound requests to the authorized public target and uses DNS resolution for public records.
+- No webhook, payment, email, WhatsApp, analytics, or AI endpoint exists.
+- Do not add an integration without an approved product requirement, provider review, configuration/secret plan, and failure behavior.
+
+## 5. Rate limiting and resource bounds
+
+- `POST /api/scans` default limit: five scans per observed client IP per rolling hour.
+- Current implementation stores counters in process memory; counts reset on restart and are not shared across replicas.
+- Network-operation timeout default: eight seconds, configurable by environment.
+- HTTP response body inspection is capped; redirects are limited and revalidated. DNS lookups have bounded resolver lifetimes.
+- Invalid attempts may consume rate-limit allowance because the current limiter runs before target validation.
+- Do not expose a multi-instance public service until durable rate limiting, concurrency caps, and egress controls are designed.
+
+## 6. Configuration
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `KAVACHSCAN_DATA_DIR` | `./data` | SQLite directory |
+| `KAVACHSCAN_MAX_SCANS_PER_HOUR` | `5` | Per-client process-local scan limit |
+| `KAVACHSCAN_TIMEOUT_SECONDS` | `8` | Per-network-operation timeout |
+| `KAVACHSCAN_USER_AGENT` | `KavachScan/0.1 (authorized passive checks)` | Scanner identification |
+
+No secret is currently required. Values are read from the process environment; `.env` files are not automatically loaded.
+
+## 7. Privacy and failure behavior
+
+- Do not send URL query strings; current validation rejects them to avoid private URL data.
+- Do not store target page bodies, passwords, or authentication headers.
+- Treat `scan_id` as a secret. Avoid logging it, adding analytics, or embedding it in third-party resources.
+- Do not return stack traces, internal IP addresses, DNS answers, or unredacted exception messages to callers.
+- Network and DNS failures may produce partial findings or a generic 502, depending on whether the overall scan can complete.
+- A 404 intentionally does not distinguish malformed IDs from unknown reports.
+
+## 8. Versioning
+
+There is no version prefix beyond `/api` in MVP. Preserve existing response fields where possible. Any breaking contract change requires updating this document, UI, tests, and OpenAPI output together. Add an explicit version prefix only when a real compatibility need appears.
