@@ -200,6 +200,7 @@ Recurring monitoring, billing, WhatsApp, reseller/white-label tools, translated 
 
 - [Investor overview](docs/INVESTOR_OVERVIEW.md)
 - [Source-plan traceability](docs/SOURCE_PLAN.md)
+- [Codex blueprint review](docs/BLUEPRINT_REVIEW.md)
 - [Roadmap and phase gates](docs/ROADMAP.md)
 - [Go-to-market validation playbook](docs/GO_TO_MARKET.md)
 - [Privacy and security notes](docs/PRIVACY_SECURITY.md)

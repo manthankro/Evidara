@@ -220,6 +220,7 @@ Add roadmap capabilities only after the corresponding validation gate and approv
 - PDF export and additional languages.
 - Payments, pricing plans, and reseller workflows.
 - Awareness content and compliance templates after qualified legal review.
+- Proposals from `KavachScan_Codex_Blueprint.pdf`: Next.js frontend, Supabase/Postgres, Gemini-generated explanations, owner contact fields, dashboard, and DPDP workflows. See `docs/BLUEPRINT_REVIEW.md`; these require explicit scope, privacy, security, and architecture decisions before implementation.
 
 ### Likely files
 

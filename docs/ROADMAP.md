@@ -25,3 +25,9 @@ Review shipped work, owner conversations, scans and success rate, scan-to-paid c
 - Many scans but few buyers: change positioning, offer, or call to action.
 - Buyers but high churn: improve recurring value and speak with churned customers.
 - Slow direct sales but strong partner interest: test resellers.
+
+## Codex blueprint proposals
+
+The separate Codex blueprint proposes Next.js, Supabase/Postgres, Gemini explanations, owner contact fields, a monitoring dashboard, PDF reports, notifications, and DPDP workflows. These are not current MVP commitments. Review [`BLUEPRINT_REVIEW.md`](BLUEPRINT_REVIEW.md) before planning any of them.
+
+Do not begin a stack migration or collect contact details, send report data to an external AI provider, or publish compliance-oriented functionality until the product, privacy, security, operational, and legal decisions listed in that review are resolved and reflected in the source-of-truth documents. Existing passive checks, scoring, tests, and CI remain within the approved MVP scope.
