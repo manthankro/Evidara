@@ -127,3 +127,7 @@ SQLite has no row-level security. Authorization for the MVP is implemented at th
 - No seed data is required; tests should create isolated temporary databases and fixtures.
 - Before the first production database with retained customer reports, add versioned forward migrations and a tested backup/rollback plan. Back up existing data before any schema migration.
 - Do not add sample business/customer data to a production database.
+
+## Approved report lifecycle (2026-10-30)
+
+Reports have a fixed 90-day lifetime calculated from the existing UTC `created_at` value. No schema change is required; existing reports use the same policy and old reports may be deleted on upgrade. `expires_at` is derived when serialized, not stored. Reads/exports purge expired records before lookup; startup and an hourly task purge even without report requests. Foreign-key cascade removes associated findings. Cleanup runs on the application instance; an offline instance purges at next startup. Operator backups and downloaded exports require separate handling.

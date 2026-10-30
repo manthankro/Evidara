@@ -50,7 +50,7 @@ Small businesses often depend on a website or an outside developer but lack an a
 - Proving that a site is secure or compliant.
 - Active exploitation, vulnerability payloads, brute force, authenticated scanning, crawling, or private-area access.
 - Accounts, teams, tenant administration, paid subscriptions, payment processing, or reseller/white-label workflows.
-- Recurring monitoring, alert delivery, PDF reports, or translated reports.
+- Recurring monitoring, alert delivery, or translated reports.
 - AI-generated recommendations or third-party AI processing.
 
 ## 5. Core user journeys
@@ -68,7 +68,7 @@ Small businesses often depend on a website or an outside developer but lack an a
 
 1. Visitor copies the report URL or retains the generated report identifier.
 2. A person with that link opens the report.
-3. The person may download the JSON export.
+3. The person may download JSON or a locally generated PDF, or print the report.
 4. The report page explains that the link is a bearer link and should be treated as private.
 
 ### J3. Recover from an unsuccessful scan
@@ -97,7 +97,7 @@ Small businesses often depend on a website or an outside developer but lack an a
 - **FR-02:** Accept one URL per scan, between 3 and 2,048 characters.
 - **FR-03:** Accept only HTTP or HTTPS URLs with a valid public hostname; reject credentials in URLs, unsupported schemes, private or otherwise non-global addresses, and unsafe redirect destinations.
 - **FR-04:** Require an affirmative consent boolean; store the UTC consent timestamp and disclosure version.
-- **FR-05:** Apply a configurable per-client hourly limit before executing a scan. The MVP default is five scans per hour per observed client IP, held in process memory.
+- **FR-05:** Apply a configurable per-client hourly limit before executing a scan. The default is five scans per hour per observed client IP, held in process memory with serialized updates and a 10,000 active-client capacity cap.
 
 ### Passive checks
 
@@ -113,8 +113,8 @@ Small businesses often depend on a website or an outside developer but lack an a
 - **FR-12:** Assign finding severity and confidence, with a plain-language explanation, remediation, and likely owner.
 - **FR-13:** Calculate a score from 100 using the plan's severity deductions (critical 15, high 8, medium 4, low 2), clamped to 0–100, and map it to the grade bands in the scoring module.
 - **FR-14:** Persist scan metadata, consent evidence, score/grade, elapsed time, and findings. Do not persist passwords, target page bodies, submitted URL query strings, or authentication material.
-- **FR-15:** Retrieve an existing report by UUID and provide a JSON download.
-- **FR-16:** Keep reports accessible to anyone holding the UUID in the MVP; clearly disclose this behavior.
+- **FR-15:** Retrieve an unexpired report by UUID and provide JSON and PDF downloads.
+- **FR-16:** Keep reports accessible to anyone holding the UUID for 90 days after creation; clearly disclose this behavior.
 - **FR-17:** Health endpoint returns basic process/service status. It is not a promise that outbound scanning or persistence is healthy.
 
 ## 8. Pages and screens
@@ -122,7 +122,7 @@ Small businesses often depend on a website or an outside developer but lack an a
 | Screen | Purpose | Required content/states |
 | --- | --- | --- |
 | Home / scan | Explain the value, checks, limits, privacy note, URL field, consent, and scan action. | Default, invalid input, submitting, rate limited, unreachable/unsafe target, generic scan failure. |
-| Report | Explain the point-in-time result and next actions. | Score/grade, scan time/duration, findings, confidence, severity, fixes, suggested owner, disclaimer, copy link, JSON download. |
+| Report | Explain the point-in-time result and next actions. | Score/grade, scan time/duration, findings, confidence, severity, fixes, suggested owner, disclaimer, copy link, JSON/PDF download, severity filter, expiry notice. |
 | Unknown report | Handle missing/invalid report UUID. | Clear not-found message; do not expose database details. |
 | API docs | Developer reference provided by FastAPI OpenAPI at `/docs`. | MVP-only developer surface; protect or disable if public exposure creates risk. |
 
@@ -150,7 +150,7 @@ There are no registered user accounts, login sessions, organization roles, or te
 
 ### Retention and deletion
 
-- The current MVP has no automatic retention or user-facing deletion workflow. This is a pre-pilot decision and must be resolved before retaining real customer reports at scale.
+- Reports expire 90 days after creation. Retrieval and export reject expired reports. Automatic cleanup runs at startup, hourly, and before reads/writes, cascading deletion of findings. Downloaded copies and operator backups are outside this cleanup; no account or user deletion interface exists.
 - Keep report data minimal and do not add analytics identifiers or page-body storage without an approved requirement.
 
 ## 11. Integrations
@@ -191,13 +191,13 @@ Consent-first one-off scan, passive public checks listed above, findings/scoring
 
 - User accounts, verified ownership, organizations, roles, and authenticated report access.
 - Recurring monitoring, scheduling, notifications, historical comparisons, and alert thresholds.
-- PDF export, translated reports, payments, subscriptions, WhatsApp, reseller/white-label portal, awareness quizzes, and compliance templates.
+- Translated reports, payments, subscriptions, WhatsApp, reseller/white-label portal, awareness quizzes, and compliance templates.
 - PostgreSQL, distributed workers, and horizontally scaled rate limits until demonstrated need.
 
 ### Decisions requiring approval before expansion
 
-1. Retention duration and customer-request deletion process.
-2. Whether reports remain bearer-link accessible or require accounts/expiring access before a real customer pilot.
+1. Customer-request deletion process and operator backup retention (live reports expire after the approved 90 days).
+2. Whether expiring bearer links need replacement by authenticated access for a larger customer deployment.
 3. Ownership verification standard for recurring, paid, or bulk scanning.
 4. Any legal/compliance wording, DPDP interpretation, or public security claim, which requires qualified review.
 5. Pricing, billing, language priority, and monitoring frequency, to be validated with customers.

@@ -12,12 +12,28 @@ function esc(value) {
 function renderReport(report) {
   reportError.hidden = true;
   document.querySelector("#report-title").textContent = report.domain;
-  document.querySelector("#report-meta").textContent = `Scanned ${new Date(report.created_at).toLocaleString()} · ${report.elapsed_ms} ms`;
+  document.querySelector("#report-meta").textContent = `Scanned ${new Date(report.created_at).toLocaleString()} · ${report.elapsed_ms} ms · Link expires ${new Date(report.expires_at).toLocaleDateString()}`;
   document.querySelector("#score").textContent = report.score;
   document.querySelector("#grade-label").textContent = `Grade ${report.grade}`;
   const findingCount = report.findings.length;
   document.querySelector("#finding-count").textContent = findingCount === 0 ? "No findings returned" : `${findingCount} findings`;
   document.querySelector("#export-link").href = `/api/scans/${report.id}/export.json`;
+  const incomplete = report.findings.some(item => ["dns_lookup_incomplete", "http_reachable", "redirect_limit", "http_status", "tls"].includes(item.check_id));
+  document.querySelector("#coverage-note").textContent = incomplete
+    ? "Partial results: one or more checks could not complete. The score only reflects observed findings; unavailable checks are not passes."
+    : "Selected checks completed. A high score does not establish that the site is secure.";
+  document.querySelector("#print-report").onclick = () => window.print();
+  const filter = document.querySelector("#severity-filter");
+  filter.value = "all";
+  filter.onchange = () => {
+    findingsRoot.querySelectorAll(".finding").forEach(card => {
+      card.hidden = filter.value !== "all" && !(filter.value === "high"
+        ? card.classList.contains("high") || card.classList.contains("critical")
+        : card.classList.contains(filter.value));
+    });
+  };
+  document.querySelector("#pdf-link").href = `/api/scans/${report.id}/export.pdf`;
+  if (incomplete) document.querySelector("#grade-label").textContent = `Provisional grade ${report.grade}`;
   findingsRoot.innerHTML = report.findings.map((item) => `
     <article class="finding ${esc(item.severity)}">
       <div class="finding-top"><span class="severity ${esc(item.severity)}">${esc(item.severity)}</span><span class="confidence">${esc(item.confidence)} confidence</span></div>

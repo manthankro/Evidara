@@ -240,3 +240,7 @@ Before a user-facing release, verify:
 - No unapproved logos, testimonials, fabricated metrics, “secure” badge, or certification claim has been introduced.
 
 These are design acceptance requirements; the existing UI has not yet been independently audited against this checklist.
+
+## Report release additions
+
+The report provides JSON/PDF download, print/save-PDF, and a keyboard-operable severity filter. Print styling includes all findings even when the screen filter hides some. Link expiry is displayed beside scan time. An explicit partial-results notice and provisional grade appear when required checks are unavailable; never imply missing observations are passes. Informational items remain visible by default.

@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 import ipaddress
+import re
 import socket
 import ssl
 from datetime import UTC, datetime
+from html.parser import HTMLParser
+from http.cookies import CookieError, SimpleCookie
 from urllib.parse import urljoin, urlparse
 
 import dns.exception
@@ -26,8 +29,10 @@ def public_addresses(host: str) -> list[str]:
     for record_type in ("A", "AAAA"):
         try:
             answer = dns.resolver.resolve(host, record_type, lifetime=3, raise_on_no_answer=False)
-        except dns.exception.DNSException:
+        except (dns.resolver.NXDOMAIN, dns.resolver.NoAnswer):
             continue
+        except dns.exception.DNSException as exc:
+            raise ValueError("Public DNS validation could not complete. Try again later.") from exc
         if answer.rrset:
             addresses.update(str(record) for record in answer)
     addresses = sorted(addresses)
@@ -155,8 +160,10 @@ def validate_target(url: str) -> str:
 def _dns(name: str, kind: str) -> list[str]:
     try:
         answer = dns.resolver.resolve(name, kind, lifetime=3)
-        return [str(record).strip('"') for record in answer]
-    except dns.exception.DNSException:
+        return [b"".join(record.strings).decode("utf-8", errors="replace")
+                if kind == "TXT" and hasattr(record, "strings") else str(record).strip('"')
+                for record in answer]
+    except (dns.resolver.NXDOMAIN, dns.resolver.NoAnswer):
         return []
 
 
@@ -210,15 +217,21 @@ def _http(url: str, timeout: float, user_agent: str) -> tuple[httpx.Response | N
                         break
                 response = httpx.Response(streamed.status_code, headers=streamed.headers,
                                           request=streamed.request, content=bytes(body))
-        except httpx.HTTPError as exc:
+        except (httpx.HTTPError, OSError) as exc:
             findings.append(finding("http_reachable", "medium", "Website could not be checked",
                 f"A short public request did not complete ({type(exc).__name__}). This may be a temporary network or configuration issue.",
                 "Ask your website maintainer to confirm the site is publicly reachable.", confidence="low"))
             return None, "", current, findings
+        if response.status_code >= 400:
+            findings.append(finding("http_status", "info", "Website returned an error response",
+                "The server returned an HTTP error. Page findings describe this response, which may differ from the normal site.",
+                "Confirm normal page availability and retry the scan.", confidence="high"))
         if response.status_code in (301, 302, 303, 307, 308) and response.headers.get("location"):
             redirected = validate_target(urljoin(current, response.headers["location"]))
             if urlparse(redirected).hostname != urlparse(url).hostname:
                 raise ValueError("The site redirects to a different domain. Scan that domain only with its owner's permission.")
+            if parsed.scheme == "https" and urlparse(redirected).scheme == "http":
+                raise ValueError("The site redirects from HTTPS to unencrypted HTTP. Ask the maintainer to fix the redirect.")
             current = redirected
             continue
         return response, response.content.decode(response.encoding or "utf-8", errors="replace"), current, findings
@@ -253,28 +266,47 @@ def run_checks(url: str, timeout: float, user_agent: str) -> list[dict]:
             if header not in h:
                 findings.append(finding("header_" + header, severity, title,
                     "This response did not include a common browser protection header. Its absence is a configuration signal, not proof of a breach.", fix, "Website developer", "high"))
-        if "x-frame-options" not in h and "frame-ancestors" not in h.get("content-security-policy", ""):
+        directives = {part.strip().split(None, 1)[0].lower(): part.strip().split(None, 1)[1:]
+                      for part in h.get("content-security-policy", "").split(";") if part.strip()}
+        frame_rule = directives.get("frame-ancestors", [])
+        frame_protected = bool(frame_rule and frame_rule[0].strip() and "*" not in frame_rule[0].split())
+        if h.get("x-frame-options", "").strip().upper() not in ("DENY", "SAMEORIGIN") and not frame_protected:
             findings.append(finding("frame_protection", "medium", "Clickjacking protection was not found",
                 "The response did not show a common control that limits embedding this page in another site.",
                 "Set X-Frame-Options or a frame-ancestors rule in Content Security Policy.", "Website developer"))
+        hsts = re.search(r"(?:^|;)\s*max-age\s*=\s*(\d+)\s*(?:;|$)", h.get("strict-transport-security", ""), re.IGNORECASE)
+        if "strict-transport-security" in h and (not hsts or int(hsts[1]) == 0):
+            findings.append(finding("hsts_disabled", "high", "HSTS is disabled or invalid",
+                "The returned HSTS header does not contain a positive max-age value.",
+                "Configure a valid positive HSTS max-age after confirming HTTPS across the site.", "Website developer", "high"))
+        if "x-content-type-options" in h and h["x-content-type-options"].strip().lower() != "nosniff":
+            findings.append(finding("nosniff_invalid", "low", "Content type protection has an unsupported value",
+                "The browser protection header must use the nosniff value.",
+                "Set X-Content-Type-Options: nosniff.", "Website developer", "high"))
         server = h.get("server", "") + " " + h.get("x-powered-by", "")
         if server.strip():
             findings.append(finding("server_disclosure", "low", "Server technology is disclosed",
                 "A response header reveals server or framework details that may help attackers fingerprint the site.",
                 "Remove unnecessary version and framework details from public response headers.", "Website developer", "high"))
         for cookie in response.headers.get_list("set-cookie"):
-            lower = cookie.lower()
-            missing = [flag for flag in ("secure", "httponly", "samesite") if flag not in lower]
-            if missing:
+            parsed_cookie = SimpleCookie()
+            try:
+                parsed_cookie.load(cookie)
+            except CookieError:
+                parsed_cookie = SimpleCookie()
+            if any(not all(morsel[flag] for flag in ("secure", "httponly", "samesite"))
+                   for morsel in parsed_cookie.values()):
                 findings.append(finding("cookie_flags", "medium", "A cookie is missing protective flags",
-                    "At least one cookie response did not show all of Secure, HttpOnly, and SameSite. Some cookies may not need every flag.",
+                    "At least one cookie did not show Secure, HttpOnly, and SameSite attributes. Some cookies may not need every flag.",
                     "Review each cookie and enable the flags that match its use.", "Website developer", "medium"))
                 break
         body = body if "text/html" in response.headers.get("content-type", "") else ""
-        if final_scheme == "https" and ("http://" in body.lower()):
-            findings.append(finding("mixed_content_hint", "medium", "Possible mixed content reference found",
-                "The returned HTML contains an HTTP URL. This quick check cannot confirm whether it is an active page resource.",
-                "Review page resources and load them over HTTPS.", "Website developer", "low"))
+        resources = _ResourceParser()
+        resources.feed(body)
+        if resources.insecure:
+            findings.append(finding("mixed_content_hint", "medium", "An insecure page resource was found",
+                "The HTTPS response references an HTTP resource. Ordinary hyperlinks are excluded; execution depends on browser policy and page behavior.",
+                "Serve images, scripts, styles, and embedded resources over HTTPS.", "Website developer", "high"))
         low_body = body.lower()
         if "wp-content" in low_body or "wp-includes" in low_body:
             findings.append(finding("cms_hint", "info", "WordPress appears to be in use",
@@ -294,32 +326,7 @@ def run_checks(url: str, timeout: float, user_agent: str) -> list[dict]:
         except httpx.HTTPError:
             pass
 
-    records = _dns(host, "TXT")
-    spf = [record for record in records if record.lower().startswith("v=spf1")]
-    if not spf:
-        findings.append(finding("spf", "high", "SPF record was not found",
-            "The domain did not return a recognizable SPF policy. Email spoofing protection may be incomplete.",
-            "Ask the email provider to publish and validate one SPF record for this domain.", "Email administrator", "medium"))
-    elif len(spf) > 1:
-        findings.append(finding("spf_multiple", "high", "More than one SPF record was found",
-            "Multiple SPF policies can cause receiving systems to treat the policy as invalid.",
-            "Combine authorized senders into one SPF record with your email provider.", "Email administrator", "high"))
-    dmarc = _dns("_dmarc." + host, "TXT")
-    if not any(record.lower().startswith("v=dmarc1") for record in dmarc):
-        findings.append(finding("dmarc", "medium", "DMARC policy was not found",
-            "The domain did not return a recognizable DMARC policy to help receivers handle spoofed email.",
-            "Start with a monitored DMARC policy and coordinate changes with the email administrator.", "Email administrator", "medium"))
-    mx = _dns(host, "MX")
-    if not mx:
-        findings.append(finding("mx", "info", "No mail exchanger was found",
-            "No MX record was returned. This may be expected if the domain does not receive email.",
-            "Confirm whether this domain should receive email and configure MX records if needed.", "Email administrator", "medium"))
-    selectors = ("default", "google", "selector1", "selector2", "k1", "mail", "dkim", "s1", "s2")
-    dkim_found = any(_dns(f"{selector}._domainkey.{host}", "TXT") or _dns(f"{selector}._domainkey.{host}", "CNAME") for selector in selectors)
-    if not dkim_found:
-        findings.append(finding("dkim", "info", "Common DKIM selectors were not found",
-            "The scan tried a short list of common selector names. A missing result does not prove DKIM is absent because providers use custom selectors.",
-            "Confirm DKIM setup in the email provider's admin panel.", "Email administrator", "low"))
+    findings.extend(email_findings(host))
     if not _has_dnssec_key(host):
         findings.append(finding("dnssec", "info", "DNSSEC was not confirmed",
             "The DNS lookup did not return a DNSSEC key. DNSSEC may be disabled or the resolver may not expose the record.",
@@ -328,7 +335,7 @@ def run_checks(url: str, timeout: float, user_agent: str) -> list[dict]:
     addresses = public_addresses(host)
     try:
         context = ssl.create_default_context()
-        with (_connect_public(parsed.port or 443, addresses, timeout) as sock,
+        with (_connect_public(443, addresses, timeout) as sock,
               context.wrap_socket(sock, server_hostname=host) as tls):
             cert = tls.getpeercert()
         expires = datetime.strptime(cert["notAfter"], "%b %d %H:%M:%S %Y %Z").replace(tzinfo=UTC)
@@ -344,16 +351,116 @@ def run_checks(url: str, timeout: float, user_agent: str) -> list[dict]:
             findings.append(finding("tls_valid", "info", "TLS certificate is currently valid",
                 f"The public certificate handshake succeeded; the certificate is valid for about {days} more days.",
                 "Keep certificate renewal monitored.", "Website developer", "high"))
+    except ssl.SSLCertVerificationError:
+        findings.append(finding("tls_certificate_invalid", "high", "TLS certificate verification failed",
+            "The trusted TLS verifier rejected the certificate for this hostname. This can reflect an expired certificate, hostname mismatch, or untrusted chain.",
+            "Ask the hosting provider to verify the certificate, hostname, and full chain.", "Website developer", "high"))
     except (OSError, ssl.SSLError, ValueError, KeyError):
-        findings.append(finding("tls", "high", "TLS certificate could not be verified",
-            "A secure TLS handshake or certificate check did not complete.",
-            "Ask the hosting provider to check the certificate, hostname, and certificate chain.", "Website developer", "medium"))
+        findings.append(finding("tls", "info", "TLS check could not complete",
+            "The connection or certificate inspection did not complete. A network failure does not establish a certificate defect.",
+            "Retry and ask the hosting provider to confirm public TLS connectivity.", "Website developer", "low"))
     legacy_versions = []
     for version, label in ((ssl.TLSVersion.TLSv1, "TLS 1.0"), (ssl.TLSVersion.TLSv1_1, "TLS 1.1")):
-        if _supports_legacy_tls(host, parsed.port or 443, version, timeout, addresses):
+        if _supports_legacy_tls(host, 443, version, timeout, addresses):
             legacy_versions.append(label)
     if legacy_versions:
         findings.append(finding("legacy_tls", "high", "Older TLS protocol is enabled",
             "The server accepted a handshake using " + " and ".join(legacy_versions) + ". Older protocols provide weaker protection.",
             "Ask the hosting provider to disable TLS 1.0 and TLS 1.1 and keep TLS 1.2 or newer enabled.", "Website developer", "high"))
+    return findings
+
+
+class _ResourceParser(HTMLParser):
+    """Inspect actual resource attributes, excluding links and plain text."""
+
+    def __init__(self):
+        super().__init__()
+        self.insecure = False
+
+    def handle_starttag(self, tag, attrs):
+        values = dict(attrs)
+        keys = {"script": ("src",), "img": ("src", "srcset"), "iframe": ("src",),
+                "audio": ("src",), "video": ("src", "poster"), "source": ("src", "srcset"),
+                "object": ("data",), "embed": ("src",)}.get(tag, ())
+        if tag == "link" and "stylesheet" in (values.get("rel") or "").lower().split():
+            keys = ("href",)
+        for key in keys:
+            value = (values.get(key) or "").strip().lower()
+            if key == "srcset":
+                self.insecure |= any(part.strip().startswith("http://") for part in value.split(","))
+            else:
+                self.insecure |= value.startswith("http://")
+
+
+def email_findings(host: str) -> list[dict]:
+    """Keep resolver failure distinct from authoritative absence; never invent a pass."""
+    findings = []
+
+    def lookup(name, kind):
+        try:
+            return _dns(name, kind)
+        except dns.exception.DNSException:
+            findings.append(finding("dns_lookup_incomplete", "info", "A DNS check could not complete",
+                f"The {kind} lookup was unavailable or timed out. This does not establish that a record is missing.",
+                "Retry later or ask the domain administrator to check the DNS resolver.", "Domain administrator", "low"))
+            return None
+
+    records = lookup(host, "TXT")
+    if records is not None:
+        spf = [record for record in records if re.match(r"^v=spf1(?:\s|$)", record, re.IGNORECASE)]
+        if not spf:
+            findings.append(finding("spf", "high", "SPF record was not found",
+                "The DNS answer contained no recognizable SPF policy.",
+                "Ask your email provider to publish one SPF policy covering all legitimate senders.", "Email administrator"))
+        elif len(spf) > 1:
+            findings.append(finding("spf_multiple", "high", "More than one SPF record was found",
+                "Multiple SPF policies produce a permanent policy error.",
+                "Combine authorized senders into one SPF record with your provider.", "Email administrator", "high"))
+        elif "+all" in spf[0].lower().split():
+            findings.append(finding("spf_permissive", "high", "SPF allows every sender",
+                "The +all mechanism authorizes any sending server.",
+                "Inventory legitimate senders, then replace +all with the provider's restrictive policy.", "Email administrator", "high"))
+    records = lookup("_dmarc." + host, "TXT")
+    if records is not None:
+        policies = [r for r in records if re.match(r"^v=DMARC1(?:;|$)", r, re.IGNORECASE)]
+        if not policies:
+            findings.append(finding("dmarc", "medium", "DMARC policy was not found",
+                "The DNS answer contained no recognizable DMARC policy.",
+                "Start with a monitored policy and coordinate enforcement with your email administrator.", "Email administrator"))
+        elif len(policies) > 1:
+            findings.append(finding("dmarc_invalid", "medium", "Multiple DMARC policies were found",
+                "More than one DMARC record prevents a single valid policy being selected.",
+                "Publish exactly one DMARC policy at _dmarc.", "Email administrator", "high"))
+        else:
+            tags = [part.strip().split("=", 1) for part in policies[0].split(";") if part.strip()]
+            names = [pair[0].lower() for pair in tags]
+            policy = {pair[0].lower(): pair[1].strip().lower() for pair in tags if len(pair) == 2}
+            if any(len(pair) != 2 for pair in tags) or len(set(names)) != len(names) or policy.get("p") not in ("none", "quarantine", "reject"):
+                findings.append(finding("dmarc_invalid", "medium", "DMARC policy needs review",
+                    "The policy has missing, duplicate, or unsupported tags in this basic syntax check.",
+                    "Validate the complete DMARC policy with your email administrator.", "Email administrator", "high"))
+            elif policy["p"] == "none":
+                findings.append(finding("dmarc_monitoring", "medium", "DMARC is in monitoring mode",
+                    "p=none requests reports but does not request quarantine or rejection of failing mail.",
+                    "Review reports and authenticate legitimate senders before moving to quarantine or reject.", "Email administrator", "high"))
+    mx = lookup(host, "MX")
+    if mx == []:
+        findings.append(finding("mx", "info", "No mail exchanger was found",
+            "This can be intentional for a domain that does not receive mail.",
+            "Confirm whether the domain should receive email.", "Email administrator"))
+    selectors = ("default", "google", "selector1", "selector2", "k1", "mail", "dkim", "s1", "s2")
+    found = False
+    complete = True
+    for selector in selectors:
+        records = lookup(f"{selector}._domainkey.{host}", "TXT")
+        if records is None:
+            complete = False
+            break
+        if any(re.search(r"(?:^|;)\s*p\s*=\s*[^;\s]+", record, re.IGNORECASE) for record in records):
+            found = True
+            break
+    if not found and complete:
+        findings.append(finding("dkim", "info", "Common DKIM selectors were not found",
+            "Custom selectors may exist. This does not prove DKIM is absent.",
+            "Confirm signing and selector configuration with the email provider.", "Email administrator", "low"))
     return findings

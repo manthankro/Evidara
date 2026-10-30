@@ -76,7 +76,7 @@ Keep modules at the existing scale. Introduce a separate service or data access 
 
 ## Database interaction
 
-- SQLite is accessed through the standard `sqlite3` module.
+- SQLite is accessed through the standard `sqlite3` module. ReportLab creates PDF exports locally without remote resources.
 - Enable foreign-key enforcement on every connection.
 - Use parameterized SQL and transactions; never build SQL from user input.
 - Initialize schema at application startup using idempotent `CREATE TABLE/INDEX IF NOT EXISTS` statements.

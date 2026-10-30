@@ -72,7 +72,7 @@ python -m venv .venv
 source .venv/bin/activate
 python -m pip install --upgrade pip
 pip install -e ".[dev]"
-uvicorn kavachscan.main:app --reload
+uvicorn kavachscan.main:app --reload --no-access-log
 ```
 
 Open <http://127.0.0.1:8000>. Use a site you own or have explicit permission to assess. The app creates `data/kavachscan.db` by default.
@@ -101,7 +101,7 @@ Example:
 ```bash
 export KAVACHSCAN_DATA_DIR="./data"
 export KAVACHSCAN_TIMEOUT_SECONDS="8"
-uvicorn kavachscan.main:app --reload
+uvicorn kavachscan.main:app --reload --no-access-log
 ```
 
 ## How a scan works
@@ -118,7 +118,7 @@ URL credentials, query parameters, IP literals, unsupported schemes, nonstandard
 
 The score starts at 100 and deducts severity weights: **critical 15**, **high 8**, **medium 4**, **low 2**, and **informational 0**. It is clamped to 0–100. Grade bands are A (90–100), B (80–89), C (70–79), D (60–69), and F (below 60). This is a prioritization aid, not a security rating or certification.
 
-Each finding includes its severity, confidence, title, explanation, suggested fix, and likely owner. A report can be retrieved by its UUID and downloaded as JSON. **Anyone with the report link can read it**, because the UUID is a bearer secret. The MVP has no login, expiry, revocation, or report deletion interface.
+Each finding includes its severity, confidence, title, explanation, suggested fix, and likely owner. A report can be retrieved by its UUID and downloaded as JSON or PDF. **Anyone with the report link can read it**, because the UUID is a bearer secret. Links expire after 90 days and expired reports are automatically deleted. The MVP has no login, early revocation, or user deletion interface. Downloaded copies do not expire.
 
 ## API
 
@@ -131,6 +131,7 @@ The full request/response and error contract is in [API.md](API.md). FastAPI's i
 | `POST /api/scans` | Validate consent and target, run a scan, persist it, return a report (`200 OK`) |
 | `GET /api/scans/{scan_id}` | Retrieve a report using its UUID bearer link |
 | `GET /api/scans/{scan_id}/export.json` | Download the report as JSON |
+| `GET /api/scans/{scan_id}/export.pdf` | Download a locally generated PDF |
 | `GET /docs` | Development OpenAPI UI |
 
 Example request—use only for a site you are authorized to assess:
@@ -186,15 +187,15 @@ KavachScan is a local MVP foundation for controlled evaluation, not a public cus
 | --- | --- | --- |
 | Target safety | HTTP and TLS connections are pinned to validated public DNS answers; redirects are revalidated. | Configure independent outbound network restrictions for deployment. |
 | Authorization | Consent is a self-attestation; ownership is not verified. | Decide how to verify targets for paid, recurring, or higher-volume scans. |
-| Report privacy | Anyone with the UUID can read and export; no expiry or revocation. | Choose bearer links, expiring links, or authenticated access. |
+| Report privacy | Anyone with the UUID can read and export for 90 days; no early revocation. | Choose bearer links, expiring links, or authenticated access. |
 | Abuse control | Five scans per client IP per hour in a process-local in-memory limiter. | Define concurrency limits and durable/shared rate limits for the selected hosting setup. |
-| Data operations | Local SQLite; no automatic retention, user deletion, or verified backup/restore. | Approve retention/deletion policy and rehearse protected backups and recovery. |
+| Data operations | Local SQLite; 90-day expiry and automatic cleanup; no user deletion or verified backup/restore. | Approve retention/deletion policy and rehearse protected backups and recovery. |
 | Operations | Basic process health endpoint; no production monitoring or alerts configured. | Select hosting, health checks, redacted logs, alerts, incident response, and rollback. |
 | Legal/privacy | Founder-plan notes are not legal advice. | Ask qualified counsel to review privacy terms and applicable Indian requirements. |
 
 No report is a penetration test, compliance assessment, legal opinion, or guarantee that a site is secure. Do not claim certification, compliance, uptime, traction, or production readiness without evidence and appropriate review.
 
-Recurring monitoring, billing, WhatsApp, reseller/white-label tools, translated reports, PDF export, and compliance templates are roadmap candidates, not implemented features. Business goals and proposed prices in the founder plan are unvalidated hypotheses.
+Recurring monitoring, billing, WhatsApp, reseller/white-label tools, translated reports and compliance templates are roadmap candidates, not implemented features. Business goals and proposed prices in the founder plan are unvalidated hypotheses.
 
 ## Product documents
 
@@ -215,3 +216,9 @@ Only scan a website you own or have explicit written permission to assess. Do no
 ## License
 
 KavachScan is proprietary and all rights reserved. See [LICENSE](LICENSE).
+
+## Command line and release scope
+
+Run `python -m kavachscan.cli https://your-authorized-site.example --consent` for JSON on stdout without database persistence. The consent flag is mandatory; `--timeout` accepts 1–30 seconds per operation. CLI execution requires the same network access as web scans.
+
+See [release plan](docs/RELEASE_PLAN.md) for the PDF crosswalk, implemented improvements, accuracy limits, and the remaining customer-product work.

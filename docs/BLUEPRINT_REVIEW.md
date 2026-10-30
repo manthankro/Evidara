@@ -4,6 +4,8 @@
 **Disposition:** Planning proposal reviewed against the approved MVP source documents  
 **Reviewed:** 2026-10-30
 
+The follow-up implementation request approved selected release improvements. See [release plan](RELEASE_PLAN.md) for the current disposition; PDF export and 90-day report expiry are now implemented. The historical review below describes the earlier MVP decision.
+
 ## Summary
 
 The blueprint describes a future, multi-user product and suggests replacing the current stack with FastAPI, Next.js, Supabase/Postgres, and Gemini. The current approved product is a single-service, English-first MVP using FastAPI, static HTML/CSS/JavaScript, SQLite, bounded passive checks, and UUID report links.

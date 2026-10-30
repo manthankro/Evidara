@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import sqlite3
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from uuid import UUID
 
@@ -19,6 +20,18 @@ def connect() -> sqlite3.Connection:
     db.row_factory = sqlite3.Row
     db.execute("PRAGMA foreign_keys = ON")
     return db
+
+
+def purge_expired() -> int:
+    """Delete expired reports and their findings transactionally."""
+    cutoff = (datetime.now(UTC) - timedelta(days=90)).isoformat()
+    with connect() as db:
+        return db.execute("DELETE FROM scans WHERE created_at <= ?", (cutoff,)).rowcount
+
+
+def report_expiry(report: dict) -> dict:
+    report["expires_at"] = (datetime.fromisoformat(report["created_at"]) + timedelta(days=90)).isoformat()
+    return report
 
 
 def initialize() -> None:
@@ -40,6 +53,7 @@ def initialize() -> None:
 
 
 def save_report(report: dict) -> None:
+    purge_expired()
     with connect() as db:
         db.execute("INSERT INTO scans VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)", (
             report["id"], report["url"], report["domain"], report["created_at"],
@@ -55,6 +69,7 @@ def get_report(scan_id: str) -> dict | None:
         scan_id = str(UUID(scan_id))
     except ValueError:
         return None
+    purge_expired()
     with connect() as db:
         row = db.execute("SELECT * FROM scans WHERE id=?", (scan_id,)).fetchone()
         if row is None:
@@ -62,4 +77,4 @@ def get_report(scan_id: str) -> dict | None:
         report = dict(row)
         report["findings"] = [dict(item) for item in db.execute(
             "SELECT check_id,severity,title,explanation,fix,owner,confidence FROM findings WHERE scan_id=? ORDER BY CASE severity WHEN 'critical' THEN 0 WHEN 'high' THEN 1 WHEN 'medium' THEN 2 WHEN 'low' THEN 3 ELSE 4 END", (scan_id,))]
-        return report
+        return report_expiry(report)

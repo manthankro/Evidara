@@ -146,3 +146,11 @@ No secret is currently required. Values are read from the process environment; `
 ## 8. Versioning
 
 There is no version prefix beyond `/api` in MVP. Preserve existing response fields where possible. Any breaking contract change requires updating this document, UI, tests, and OpenAPI output together. Add an explicit version prefix only when a real compatibility need appears.
+
+## Release additions (2026-10-30)
+
+Consent requires an actual JSON boolean `true`; string and numeric coercion are rejected with 422. Report responses include derived ISO-8601 UTC `expires_at` (90 days after creation). Expired and nonexistent reports return the same 404 for reads and exports. `GET /api/scans/{scan_id}/export.pdf` downloads an English PDF with `application/pdf` and an attachment filename. No report data is sent to a PDF provider. JSON and PDF downloads can outlive link expiry.
+
+All scan API responses carry `Cache-Control: no-store` and `Referrer-Policy: no-referrer`. A 429 scan limit response includes `Retry-After: 3600`. The process-local limiter prunes old clients, serializes updates, and caps active client buckets at 10,000 (503 when capacity is exhausted).
+
+Findings distinguish resolver failures (`dns_lookup_incomplete`, informational) from absent records. TLS connectivity failures are informational `tls`; a trusted verifier rejecting a certificate produces high-severity `tls_certificate_invalid`. A score reflects observed findings only; incomplete checks are not passes. Basic DMARC syntax/enforcement checks do not constitute complete SPF/DMARC validation.
