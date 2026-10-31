@@ -1,226 +1,204 @@
-# KavachScan
-
 <p align="center">
-  <img src="assets/kavachscan-logo-v2.svg" alt="KavachScan — the armor that sees" width="520">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="public/brand/logo-dark.svg">
+    <img src="public/brand/logo-primary.svg" alt="KavachScan" width="480">
+  </picture>
 </p>
 
-<p align="center">
-  <strong>Clear, practical website security guidance for India's small businesses.</strong><br>
-  A permission-first snapshot of selected public website and email settings.
-</p>
+<h1 align="center">Understand your website security. Fix what matters.</h1>
+
+<p align="center">Consent-first, read-only website checks for small businesses in India.<br>Public signals, clear explanations, and practical next steps.</p>
 
 <p align="center">
-  <a href="PRD.md">Product</a> ·
-  <a href="DESIGN.md">Design</a> ·
-  <a href="ARCHITECTURE.md">Architecture</a> ·
-  <a href="API.md">API</a> ·
-  <a href="docs/ROADMAP.md">Roadmap</a>
+  <img alt="Python 3.11 or newer" src="https://img.shields.io/badge/Python-3.11%2B-101B2B?logo=python&amp;logoColor=white">
+  <img alt="FastAPI backend" src="https://img.shields.io/badge/API-FastAPI-101B2B">
+  <img alt="SQLite storage" src="https://img.shields.io/badge/Storage-SQLite-101B2B">
 </p>
 
----
+<p align="center"><a href="#quick-start">Quick start</a> · <a href="PROJECT_STATUS.md">Project status</a> · <a href="docs/SCANNER_METHODOLOGY.md">Methodology</a> · <a href="API.md">API</a> · <a href="docs/BRAND_GUIDELINES.md">Brand</a></p>
 
-> **Project status — MVP foundation**<br>
-> KavachScan runs locally and in Docker. This repository is not a deployed or independently audited production service. Customer demand, pricing, revenue, market size, and roadmap targets remain unvalidated hypotheses.
+> **Working MVP for controlled evaluation.** Local Python and Docker workflows are tested. This is not a deployed or independently audited customer service. Read the [production audit](docs/PRODUCTION_AUDIT.md) before public use.
 
-## At a glance
+## Why KavachScan
 
-| 🛡️ Permission first | 🔎 Passive checks | 💬 Plain language | 🔐 Minimal storage |
-| --- | --- | --- | --- |
-| The requester must own the site or have explicit permission. | Checks selected public HTTP, TLS, and DNS signals only. | Findings explain what was observed and what to do next. | No target page bodies, passwords, or URL query strings are stored. |
+A clinic, coaching institute, CA office, shop, agency, or independent website owner may rely on an outside developer without a security team of their own. Technical reports and limited budgets make it difficult to decide what to fix first.
 
-KavachScan helps a business owner or authorized developer spot basic public configuration signals and decide what to review with the site's maintainer. It is designed to make a first security conversation easier—not to replace a security professional.
+KavachScan turns selected public website and email settings into a plain-language snapshot: what was observed, how confident the check is, what to review, and who can help. *Kavach* means armour; the product's purpose is to make the next protective action clearer. Recurring monitoring is a future step, not a service running today.
 
-<details>
-  <summary><strong>Contents</strong></summary>
+## How it works
 
-- [What it checks](#what-it-checks)
-- [Run it locally](#run-it-locally)
-- [Configure it](#configure-it)
-- [How a scan works](#how-a-scan-works)
-- [Score and report](#score-and-report)
-- [API](#api)
-- [Project structure](#project-structure)
-- [Development and verification](#development-and-verification)
-- [Safety, privacy, and current limits](#safety-privacy-and-current-limits)
-- [Product documents](#product-documents)
-- [License](#license)
-</details>
+```mermaid
+flowchart LR
+    A[Enter a public website] --> B[Confirm ownership or permission]
+    B --> C[Validate destination and redirects]
+    C --> D[Read public HTTP, TLS and DNS signals]
+    D --> E[Score observed findings]
+    E --> F[Review explanations and next steps]
+    F --> G[Share privately or export JSON / PDF]
+```
 
-## What it checks
+Consent is a self-attestation, not verified ownership. Only assess sites you own or have explicit permission to check.
 
-| Area | Signals checked | Important limitation |
+## Capabilities and status
+
+| Area | Available today | Status / boundary |
 | --- | --- | --- |
-| Web response | HTTPS behavior, selected security headers, cookie flags, server/framework disclosure | Missing headers are configuration signals, not proof of a breach. |
-| TLS | Public certificate handshake, validity and expiry, TLS 1.0/1.1 negotiation | A point-in-time handshake does not establish complete transport security. |
-| Email and domain | SPF, DMARC, MX, a short list of common DKIM selectors, DNSSEC key signal | Custom selectors and resolver behavior can make results incomplete. |
-| Page hints | Limited mixed-content string check, `security.txt`, basic technology hints | No broad crawling; hints are not confirmed vulnerabilities. |
+| Website security | Selected headers, cookie attributes, HTTP redirects and public page hints | **Implemented**; selected response only |
+| TLS certificates | Trusted certificate verification, expiry observation, TLS 1.0/1.1 handshake probes | **Implemented**; one-off checks, no expiry monitoring |
+| Email safeguards | SPF, DMARC, MX, common DKIM selector lookups | **Partial**; basic policy analysis, not complete RFC validation |
+| DNS and domain hygiene | Public A/AAAA validation, DNSKEY observation, security.txt availability | **Partial**; no cryptographic DNSSEC validation or domain-expiry check |
+| Scoring | Deterministic severity deductions and A/B/C/D/F grades | **Implemented**; prioritization, not certification |
+| Reports | English explanations, confidence, fixes, suggested contact, filtering, JSON/PDF and print | **Implemented**; bearer links expire after 90 days |
+| CLI | Consent-first JSON output without database persistence | **Implemented** |
+| DPDP readiness | Educational guidance/checklist | **Planned; not implemented**; legal review required |
+| Monitoring and alerts | Scheduled checks, change detection, email/WhatsApp | **Planned; not started in code** |
+| Languages | Hindi and Marathi explanations | **Planned; not started in code** |
+| Commercial workflows | Billing, reseller tools, optional hardening services | **Planned; not implemented or offered by this repository** |
 
-The scan is bounded and read-only. It does not log in, submit exploit payloads, brute-force credentials, crawl a site, or inspect private pages. Findings may be incomplete or incorrect and should be verified by the site's maintainer.
+See [project status](PROJECT_STATUS.md) for launch gates and [release plan](docs/RELEASE_PLAN.md) for the founder-plan crosswalk.
 
-## Run it locally
+## What the scanner checks
 
-### Requirements
+| Check group | Evidence inspected |
+| --- | --- |
+| HTTPS and headers | Redirect chain; HSTS presence/max-age; CSP presence; X-Frame-Options or CSP frame-ancestors; X-Content-Type-Options/nosniff; Referrer-Policy and Permissions-Policy presence |
+| Cookies | Observable Set-Cookie attributes: Secure, HttpOnly, SameSite |
+| TLS | Certificate verification and expiry; whether a legacy-protocol handshake succeeds |
+| Email | SPF presence/multiplicity/+all, basic DMARC tags and enforcement mode, MX, nine common DKIM selectors |
+| DNS and page hints | DNSKEY presence, selected insecure HTML resource references, WordPress hints, server/framework disclosure, HEAD request to /.well-known/security.txt |
 
-- Python 3.11 or newer
-- Network access for a user-authorized target when you run a scan
-- Docker and Docker Compose only for the container workflow
+A missing header is not proof of exploitation. Resolver and connection failures can produce incomplete results. A DKIM selector miss does not establish DKIM absence. Read the [methodology and false-positive limits](docs/SCANNER_METHODOLOGY.md).
 
-### Python
+### Scoring
+
+Start at **100**, subtract the weights below, and clamp to **0–100**.
+
+| Severity | Critical | High | Medium | Low | Informational |
+| --- | --- | --- | --- | --- | --- |
+| Deduction | 15 | 8 | 4 | 2 | 0 |
+
+Grades: **A 90–100 · B 80–89 · C 70–79 · D 60–69 · F 0–59**. There is no E grade. Scores reflect observed findings only; unavailable checks are not passes. The browser marks recognized partial results with a provisional grade. A high score never guarantees security.
+
+## Quick start
+
+Requirements: **Python 3.11+**, Git, and appropriate network access when scanning an authorized target. No SaaS account or API key is required. Docker/Compose are optional.
 
 ```bash
+git clone https://github.com/manthankro/KavachScan.git
+cd KavachScan
 python -m venv .venv
 source .venv/bin/activate
-python -m pip install --upgrade pip
-pip install -e ".[dev]"
+python -m pip install --upgrade 'pip>=26.2,<27'
+python -m pip install -e '.[dev]'
 uvicorn kavachscan.main:app --reload --no-access-log
 ```
 
-Open <http://127.0.0.1:8000>. Use a site you own or have explicit permission to assess. The app creates `data/kavachscan.db` by default.
+On Windows, activate with `.venv\Scripts\Activate.ps1`. Open `http://127.0.0.1:8000` locally. FastAPI serves the frontend and API together; there is no separate frontend build or Node runtime requirement. SQLite initializes automatically at `./data/kavachscan.db`.
 
-### Docker
+For container development:
 
 ```bash
 docker compose up --build
 ```
 
-Open <http://127.0.0.1:8000>. Compose stores SQLite data in the named `kavachscan-data` volume. `docker compose down` removes the container but keeps the volume; `docker compose down --volumes` also removes the local database and reports.
+Compose retains data in the named `kavachscan-data` volume. **`docker compose down --volumes` deletes that data.** For a distributable image, use `docker build -t kavachscan .`; for a wheel, use `python -m pip wheel --no-deps . --wheel-dir dist`. An image or wheel build is not a production deployment. Managed-proxy CA setup and deployment prerequisites are in the [operations runbook](docs/OPERATIONS.md).
 
-## Configure it
+### Configuration
 
-The app reads these optional environment variables. It does not load `.env` files automatically. Defaults are for local development; they are not security or capacity commitments.
+All variables are optional for local use. The application **does not load .env files automatically**. [.env.example](.env.example) documents defaults; export values in your shell or set them through your deployment environment.
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
-| `KAVACHSCAN_DATA_DIR` | `./data` | Directory containing `kavachscan.db` |
-| `KAVACHSCAN_MAX_SCANS_PER_HOUR` | `5` | Per-client hourly limit, held in process memory |
-| `KAVACHSCAN_TIMEOUT_SECONDS` | `8` | Timeout for an individual network operation |
-| `KAVACHSCAN_USER_AGENT` | `KavachScan/0.1 (authorized passive checks)` | Scanner identification sent with HTTP requests |
+| `KAVACHSCAN_DATA_DIR` | `./data` | SQLite directory; use protected persistent storage in deployment |
+| `KAVACHSCAN_MAX_SCANS_PER_HOUR` | `5` | Per-client rolling-hour limit, in process memory |
+| `KAVACHSCAN_TIMEOUT_SECONDS` | `8` | Individual network-operation timeout, not a hard whole-scan deadline |
+| `KAVACHSCAN_USER_AGENT` | `KavachScan/0.1 (authorized passive checks)` | Outbound HTTP scanner identification |
 
-Example:
+The service allows two simultaneous scans per process. Limits reset on restart and do not coordinate across replicas. [Configuration details](docs/CONFIGURATION.md).
 
-```bash
-export KAVACHSCAN_DATA_DIR="./data"
-export KAVACHSCAN_TIMEOUT_SECONDS="8"
-uvicorn kavachscan.main:app --reload --no-access-log
-```
-
-## How a scan works
-
-1. Read the scope and report-privacy notes on the landing page.
-2. Enter a public website address. Scheme-less hostnames are interpreted as HTTPS.
-3. Confirm that you own the site or have explicit permission and understand the scan limits.
-4. KavachScan validates the URL and public DNS results, then performs a small number of timed, read-only checks.
-5. Review the point-in-time report and share it with the site's maintainer only when appropriate.
-
-URL credentials, query parameters, IP literals, unsupported schemes, nonstandard ports, and non-public destinations are rejected. Redirects are revalidated and cross-domain redirects are refused. The current implementation performs scans synchronously in the API request.
-
-### Score and report
-
-The score starts at 100 and deducts severity weights: **critical 15**, **high 8**, **medium 4**, **low 2**, and **informational 0**. It is clamped to 0–100. Grade bands are A (90–100), B (80–89), C (70–79), D (60–69), and F (below 60). This is a prioritization aid, not a security rating or certification.
-
-Each finding includes its severity, confidence, title, explanation, suggested fix, and likely owner. A report can be retrieved by its UUID and downloaded as JSON or PDF. **Anyone with the report link can read it**, because the UUID is a bearer secret. Links expire after 90 days and expired reports are automatically deleted. The MVP has no login, early revocation, or user deletion interface. Downloaded copies do not expire.
-
-## API
-
-The full request/response and error contract is in [API.md](API.md). FastAPI's interactive OpenAPI page is at `/docs` while the application is running.
-
-| Method and path | Purpose |
-| --- | --- |
-| `GET /` | Landing page and report interface |
-| `GET /api/health` | Basic process response; does not test database or outbound network health |
-| `POST /api/scans` | Validate consent and target, run a scan, persist it, return a report (`200 OK`) |
-| `GET /api/scans/{scan_id}` | Retrieve a report using its UUID bearer link |
-| `GET /api/scans/{scan_id}/export.json` | Download the report as JSON |
-| `GET /api/scans/{scan_id}/export.pdf` | Download a locally generated PDF |
-| `GET /docs` | Development OpenAPI UI |
-
-Example request—use only for a site you are authorized to assess:
-
-```json
-{
-  "url": "https://example.in",
-  "consent": true
-}
-```
-
-## Project structure
-
-```text
-.
-├── assets/
-│   └── kavachscan-logo-v2.svg  # Repository brand asset
-├── kavachscan/
-│   ├── main.py                 # FastAPI app, routes, request validation, rate limit
-│   ├── checks.py               # Public target validation and HTTP/TLS/DNS checks
-│   ├── scoring.py              # Severity deductions and grade bands
-│   ├── storage.py              # SQLite schema setup and report persistence
-│   └── static/                 # Landing/report UI, styles, browser behavior
-├── tests/                      # API and scanner-safety tests
-├── docs/                       # Investor, founder, privacy, and roadmap material
-├── PRD.md                      # Product requirements and MVP scope
-├── DESIGN.md                   # Visual and UX rules
-├── ARCHITECTURE.md             # System design and trust boundaries
-├── DATABASE.md                 # Data model and operations
-├── API.md                      # HTTP contract
-├── AGENTS.md                   # Coding-agent and contributor rules
-└── IMPLEMENTATION_PLAN.md      # Ordered engineering phases
-```
-
-## Development and verification
-
-Install the development dependencies with `pip install -e ".[dev]"`, then run:
+### Verify locally
 
 ```bash
 ruff check .
 pytest -q
+python -m pip check
 ```
 
-Tests use local fixtures and mocks; do not point them at arbitrary third-party sites. GitHub Actions runs Ruff and pytest on pull requests and pushes to `main`.
+Tests use fixtures and mocks, not arbitrary public targets. Optional browser QA requires Playwright and Chromium: with the local server running, run `python tests/browser_smoke.py --base-url http://127.0.0.1:8000`. See the [audit evidence](docs/PRODUCTION_AUDIT.md) for checks actually run and remaining manual verification. No dedicated type-checker is configured.
 
-Before changing code, read [AGENTS.md](AGENTS.md) and the relevant product/design/architecture/data/API documents. Keep implementation aligned with those files and update them when scope, API behavior, or data changes.
+CLI syntax: `python -m kavachscan.cli YOUR_AUTHORIZED_URL --consent`. Use `--help` for options; this executes real checks and requires authorization.
 
-## Safety, privacy, and current limits
+## Architecture
 
-KavachScan is a local MVP foundation for controlled evaluation, not a public customer service or independently audited production scanner.
+```mermaid
+flowchart TD
+    UI[Browser: static HTML / CSS / JavaScript] --> API[FastAPI: consent, validation and limits]
+    API --> Scanner[Bounded synchronous scanner]
+    Scanner --> Web[HTTPX / httpcore: validated IP pinning]
+    Scanner --> TLS[Python ssl / socket: public TLS]
+    Scanner --> DNS[dnspython: bounded DNS lookups]
+    Scanner --> Score[Deterministic scoring]
+    Score --> Store[SQLite: reports, findings and consent metadata]
+    Store --> Report[UUID report / JSON / local ReportLab PDF]
+    Report --> UI
+```
 
-| Area | Current state | Before a customer pilot |
+Current stack: Python, FastAPI/Pydantic, Uvicorn, HTTPX/httpcore, dnspython, SQLite, ReportLab, static HTML/CSS/JavaScript, pytest, Ruff, Docker and GitHub Actions. No Next.js, Supabase, queue, LLM, or notification service is installed. [Canonical architecture](ARCHITECTURE.md) · [Database](DATABASE.md).
+
+| Endpoint | Purpose |
+| --- | --- |
+| `GET /api/health` | Process liveness |
+| `GET /api/ready` | SQLite table readability; not write/network/backup health |
+| `POST /api/scans` | Strict consent, target validation, one-off scan and persistence |
+| `GET /api/scans/{scan_id}` | Unexpired bearer report |
+| `GET /api/scans/{scan_id}/export.json` | JSON download |
+| `GET /api/scans/{scan_id}/export.pdf` | Locally generated English PDF |
+
+[Full API contract](API.md); development OpenAPI UI is at `/docs` when running.
+
+## Repository map
+
+```text
+kavachscan/       API, scanner, scoring, SQLite, CLI, PDF renderer and static UI
+tests/           Deterministic unit/integration tests and optional browser smoke
+public/brand/    Vector logo family and social-preview artwork
+docs/            Methodology, brand, operations, audit and product planning
+assets/          Preserved earlier brand asset
+.github/         Lint, test and installed-wheel CI workflow
+```
+
+[PRD.md](PRD.md), [DESIGN.md](DESIGN.md), [ARCHITECTURE.md](ARCHITECTURE.md), [DATABASE.md](DATABASE.md), [API.md](API.md) and [AGENTS.md](AGENTS.md) define the product and engineering boundaries.
+
+## Security, privacy and limits
+
+- **Permission first:** explicit consent is required before scanning. No login attempts, exploit payloads, brute force, broad crawling, or private-page access.
+- **Destination safety:** reject IP literals, URL credentials/query strings, unsupported ports/schemes and non-public addresses. Validate A/AAAA results; pin HTTP/TLS connections to validated public IPs. Revalidate redirects, refuse cross-domain redirects and HTTPS downgrades. Infrastructure egress isolation remains a launch gate.
+- **Bounded work:** a response-size cap, per-operation timeouts, transfer checks, address-retry budgets and per-process rate/capacity limits. These do not provide a hard whole-scan deadline or fleet-wide abuse protection.
+- **Minimal persistence:** store report metadata, consent time/disclosure version, findings and scores. Do not store passwords, target bodies, cookies, raw headers or request IPs. No third-party AI processing.
+- **Private by link secrecy:** anyone holding a report UUID can read/export it for 90 days. Reports then expire and are purged. No authenticated account or early revocation exists. Downloaded files and operator backups do not automatically expire.
+- **Operational care:** access logs are disabled in documented startup commands; keep report IDs and customer targets out of proxy logs and public issues. Stored consent metadata is not a comprehensive audit-log service. Configure encrypted storage/backups, alerts and recovery before a pilot.
+
+A passive snapshot cannot find every vulnerability or reveal a site's internal security posture. DNSSEC key observation is not DNSSEC validation, common-selector searches are incomplete, and limited HTML inspection misses dynamic resources. No overall precision percentage has been established.
+
+**DPDP disclaimer:** the intended readiness guidance is general education, not legal advice or certification. The current application has no DPDP checklist or compliance assessment. Any future material requires qualified legal review.
+
+## Roadmap
+
+| Phase | Direction | Current status |
 | --- | --- | --- |
-| Target safety | HTTP and TLS connections are pinned to validated public DNS answers; redirects are revalidated. | Configure independent outbound network restrictions for deployment. |
-| Authorization | Consent is a self-attestation; ownership is not verified. | Decide how to verify targets for paid, recurring, or higher-volume scans. |
-| Report privacy | Anyone with the UUID can read and export for 90 days; no early revocation. | Choose bearer links, expiring links, or authenticated access. |
-| Abuse control | Five scans per client IP per hour in a process-local in-memory limiter. | Define concurrency limits and durable/shared rate limits for the selected hosting setup. |
-| Data operations | Local SQLite; 90-day expiry and automatic cleanup; no user deletion or verified backup/restore. | Approve retention/deletion policy and rehearse protected backups and recovery. |
-| Operations | Basic process health endpoint; no production monitoring or alerts configured. | Select hosting, health checks, redacted logs, alerts, incident response, and rollback. |
-| Legal/privacy | Founder-plan notes are not legal advice. | Ask qualified counsel to review privacy terms and applicable Indian requirements. |
+| 0 | Customer validation | Founder interviews and willingness-to-pay evidence not established here |
+| 1 | Scanner MVP | Working local foundation; public-pilot gates remain |
+| 2 | First paying customers | Planned; no verified customer/revenue claims |
+| 3 | Monitoring and product fit | Scheduled scans, alerts and language support planned |
+| 4 | Reseller and regional growth | Planned; no reseller portal implemented |
+| 5 | Expansion | Future direction, not a delivery commitment |
 
-No report is a penetration test, compliance assessment, legal opinion, or guarantee that a site is secure. Do not claim certification, compliance, uptime, traction, or production readiness without evidence and appropriate review.
+[Detailed roadmap](docs/ROADMAP.md) · [Release plan](docs/RELEASE_PLAN.md) · [Production audit](docs/PRODUCTION_AUDIT.md) · [Changelog](CHANGELOG.md).
 
-Recurring monitoring, billing, WhatsApp, reseller/white-label tools, translated reports and compliance templates are roadmap candidates, not implemented features. Business goals and proposed prices in the founder plan are unvalidated hypotheses.
+## Contributing, license and contact
 
-## Product documents
+Read [CONTRIBUTING.md](CONTRIBUTING.md) and [AGENTS.md](AGENTS.md) before proposing changes. Use synthetic fixtures and include relevant tests; report security issues privately according to [SECURITY.md](SECURITY.md).
 
-- [Investor overview](docs/INVESTOR_OVERVIEW.md)
-- [Source-plan traceability](docs/SOURCE_PLAN.md)
-- [Codex blueprint review](docs/BLUEPRINT_REVIEW.md)
-- [Roadmap and phase gates](docs/ROADMAP.md)
-- [Go-to-market validation playbook](docs/GO_TO_MARKET.md)
-- [Privacy and security notes](docs/PRIVACY_SECURITY.md)
-- [Configuration reference](docs/CONFIGURATION.md)
-- [Founder workbook](docs/FOUNDER_WORKBOOK.md)
-- [Security policy](SECURITY.md)
+KavachScan is **proprietary; all rights reserved**. The existing [LICENSE](LICENSE) does not grant an open-source license. No licensing change is made by this presentation update.
 
-## Safe use and security reports
-
-Only scan a website you own or have explicit written permission to assess. Do not place real customer domains, report links, credentials, or personal data in public issues. Report suspected vulnerabilities privately to the repository owner as described in [SECURITY.md](SECURITY.md).
-
-## License
-
-KavachScan is proprietary and all rights reserved. See [LICENSE](LICENSE).
-
-## Command line and release scope
-
-Run `python -m kavachscan.cli https://your-authorized-site.example --consent` for JSON on stdout without database persistence. The consent flag is mandatory; `--timeout` accepts 1–30 seconds per operation. CLI execution requires the same network access as web scans.
-
-See [release plan](docs/RELEASE_PLAN.md) for the PDF crosswalk, implemented improvements, accuracy limits, and the remaining customer-product work.
-
-For the latest launch verdict and evidence, read the [production audit](docs/PRODUCTION_AUDIT.md). Deployment checks, backup/restore, and monitoring guidance are in the [operations runbook](docs/OPERATIONS.md).
+Project: [manthankro/KavachScan](https://github.com/manthankro/KavachScan) · Maintainer profile: [manthankro](https://github.com/manthankro). No support email or public deployment is advertised without a verified destination.
