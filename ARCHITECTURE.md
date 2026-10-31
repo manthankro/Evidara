@@ -88,7 +88,7 @@ Keep modules at the existing scale. Introduce a separate service or data access 
 - MVP has no accounts, sessions, or authenticated owner verification.
 - Scan authorization is a self-attested consent checkbox plus timestamp/disclosure version; it is not proof of ownership.
 - Report read/export authorization is possession of a random UUID. Treat it as a secret bearer link and do not add it to logs or analytics.
-- Before a real customer pilot, decide whether to keep bearer links, add expiration/revocation, or require authenticated access. Adding accounts is out of current scope until approved.
+- The user approved expiring bearer links with 90-day report retention. Early revocation and accounts remain outside the implemented scope.
 
 ## API architecture
 
@@ -128,11 +128,11 @@ Use environment variables for data directory, request timeout, scan rate limit, 
 
 - **SSRF/egress:** validate every resolved address and redirect, then pin each target HTTP/TLS TCP connection to that request's validated public address set while retaining hostname-based TLS verification. Independent deployment egress restrictions remain required before public use.
 - **Authorization:** consent is a self-attestation; no independent ownership proof.
-- **Report disclosure:** UUID is a bearer secret; no expiry, revocation, or authentication.
+- **Report disclosure:** UUID is a bearer secret with a 90-day lifetime; no early revocation or account authentication.
 - **Abuse limits:** in-memory per-process limiter resets on restart and does not coordinate multiple instances.
-- **Availability:** scan work runs within a web request, with no queue or concurrency cap beyond request/rate limits.
-- **Persistence:** local SQLite file; production backup, encryption, retention, deletion, and access controls are not yet implemented.
-- **Health:** basic process health only; it does not test database or outbound dependencies.
+- **Availability:** scan work runs within a web request with a two-scan per-process capacity cap and no durable queue or fleet-wide coordination.
+- **Persistence:** local SQLite file with 90-day automated expiry/deletion; production encrypted backups and infrastructure access controls remain unconfigured.
+- **Health:** process liveness at /api/health and schema readability at /api/ready; neither proves write capacity, backup health, or outbound scanning.
 
 Do not describe the application as production-ready until these gaps are addressed or explicitly accepted for the intended controlled pilot.
 
@@ -164,9 +164,9 @@ Only after validated product demand: add a durable database and migrations, auth
 - Define the request model and perform API-level checks for consent and input length/type.
 - Apply the current in-memory rolling-hour scan limiter based on the client address observed by the ASGI request.
 - Coordinate target validation, scan execution, score calculation, report assembly, and persistence.
-- Provide health, create-scan, report-read, and JSON-export endpoints.
+- Provide health, create-scan, report-read, and JSON/PDF-export and database-readiness endpoints.
 
-The route currently performs the full scan synchronously. An HTTP request remains open during outbound operations; this is simple for local evaluation but has finite worker capacity and no queue or total-request scheduler.
+The route currently performs the full scan synchronously. An HTTP request remains open during outbound operations; a two-scan per-process cap rejects excess work with 503; no durable queue or total-request scheduler exists.
 
 ### Target validation and checks — `kavachscan/checks.py`
 
@@ -192,7 +192,7 @@ For HTTP and TLS connections to a submitted website, resolve A and AAAA records 
 - Open short-lived SQLite connections with row mappings and foreign keys enabled.
 - Initialize the two-table schema and finding lookup index idempotently during startup.
 - Insert one scan and all findings in a transaction; fetch a scan and its findings by UUID for report/export responses.
-- No list/search endpoint, user ownership table, migration version table, cleanup job, or backup job exists.
+- No list/search endpoint, user ownership table, migration version table, or scheduled backup service exists. A lifecycle task purges expired reports hourly and at startup; reads/writes also purge.
 
 ### Browser interface — `kavachscan/static/`
 
@@ -239,7 +239,7 @@ sequenceDiagram
     UI-->>Visitor: Render point-in-time report
 ```
 
-If target checks fail in a way the scanner can represent, it may return a report containing a low-confidence finding rather than a total API failure. If the request cannot be safely processed, it returns a client-safe error. Persistence failure occurs after scanning and should not result in a partial record; the current handler does not yet map storage exceptions to a dedicated API error response.
+If target checks fail in a way the scanner can represent, it may return a report containing a low-confidence finding rather than a total API failure. If the request cannot be safely processed, it returns a client-safe error. Persistence failure occurs after scanning and should not result in a partial record; storage failures map to safe JSON 503 responses with privacy headers.
 
 ## Configuration and startup behavior
 
@@ -262,9 +262,9 @@ For any deployment:
 | Scan limit reached | HTTP 429 | Limiter is in-memory and process-local; invalid attempts also consume allowance |
 | Scan operation failure | Generic HTTP 502 from the route | Scanner may also return partial findings for some network failures |
 | Unknown/malformed report ID | HTTP 404 | Deliberately do not distinguish malformed from absent UUID |
-| Persistence/unhandled exception | No dedicated application mapping currently | Ensure production server returns a generic response and logs are access-controlled/redacted; add explicit mapping before pilot |
+| Report storage unavailable | Safe JSON HTTP 503 on save/read/export | Storage details are not returned; scan routes keep no-store/no-referrer headers |
 
-The health endpoint only proves that the route can respond. There is no structured logging contract, metrics, tracing, error tracker, alerting, readiness probe, or audit log. Keep output logs free of bearer UUIDs, query strings, response bodies, and secrets. Add observability only with a defined data-minimization and retention policy.
+The health endpoint only proves that the route can respond. The readiness probe checks the two required tables are readable. There is no external metrics, tracing, error tracker, configured alert delivery, or audit log. Keep output logs free of bearer UUIDs, query strings, response bodies, and secrets. Add observability only with a defined data-minimization and retention policy.
 
 ## Test boundaries
 
@@ -320,3 +320,9 @@ Do not call the service production-ready until the selected deployment's configu
 | Migration strategy | Idempotent initial DDL only | Safe for creating a fresh database, not changing an existing production schema |
 
 Revisit a decision only when customer evidence, risk, or operating scale makes its current consequence unacceptable. Document the alternative, trade-offs, and migration plan before changing the architecture.
+
+## Audit follow-up (2026-10-31)
+
+See [production audit](docs/PRODUCTION_AUDIT.md) and [operations runbook](docs/OPERATIONS.md) for current evidence and launch gates. Connections now close deterministically after commit/rollback. Docker supports an optional BuildKit `proxy_ca` secret for pip trust in managed environments; it is not copied into image layers. `.dockerignore` excludes local environment files, databases, caches, and Git metadata from build context.
+
+The audit added a two-scan per-process admission cap (503 with Retry-After: 5 when busy), shared connection budgets across validated-address retries, and elapsed-time checks between streamed response chunks. Individual socket reads retain their timeouts; these are not a hard deadline for the entire HTTP/DNS/TLS scan. Pinned httpcore network/timeout errors become informational partial findings instead of escaping the HTTP check.

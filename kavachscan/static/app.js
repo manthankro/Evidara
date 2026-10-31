@@ -4,6 +4,7 @@ const submit = document.querySelector("#submit-button");
 const reportSection = document.querySelector("#report-section");
 const reportError = document.querySelector("#report-error");
 const findingsRoot = document.querySelector("#findings");
+let reportLoadVersion = 0;
 
 function esc(value) {
   return String(value).replace(/[&<>"']/g, (char) => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"})[char]);
@@ -60,6 +61,7 @@ function showReportError(messageText) {
 
 form.addEventListener("submit", async (event) => {
   event.preventDefault();
+  reportLoadVersion += 1;
   message.textContent = "Checking public settings. This usually takes under a minute…";
   submit.disabled = true;
   submit.setAttribute("aria-busy", "true");
@@ -82,15 +84,26 @@ form.addEventListener("submit", async (event) => {
   finally { submit.disabled = false; submit.removeAttribute("aria-busy"); submit.innerHTML = 'Run my free scan <span>→</span>'; }
 });
 
-const reportId = new URLSearchParams(location.hash.slice(1)).get("report");
-if (reportId) {
-  fetch(`/api/scans/${encodeURIComponent(reportId)}`)
-    .then(async (response) => {
-      if (!response.ok) {
-        showReportError("This report could not be found. Check the link or return to the home page.");
-        return;
-      }
-      renderReport(await response.json());
-    })
-    .catch(() => showReportError("We could not reach KavachScan. Check your connection and try again."));
+async function loadReportFromHash() {
+  const version = ++reportLoadVersion;
+  const reportId = new URLSearchParams(location.hash.slice(1)).get("report");
+  reportSection.hidden = true;
+  reportError.hidden = true;
+  if (!reportId) return;
+  try {
+    const response = await fetch(`/api/scans/${encodeURIComponent(reportId)}`);
+    if (version !== reportLoadVersion) return;
+    if (!response.ok) {
+      showReportError(response.status === 503
+        ? "Report storage is temporarily unavailable. Please try again later."
+        : "This report could not be found or has expired. Check the link or return to the home page.");
+      return;
+    }
+    const report = await response.json();
+    if (version === reportLoadVersion) renderReport(report);
+  } catch {
+    if (version === reportLoadVersion) showReportError("We could not reach KavachScan. Check your connection and try again.");
+  }
 }
+window.addEventListener("hashchange", loadReportFromHash);
+loadReportFromHash();

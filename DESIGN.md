@@ -244,3 +244,7 @@ These are design acceptance requirements; the existing UI has not yet been indep
 ## Report release additions
 
 The report provides JSON/PDF download, print/save-PDF, and a keyboard-operable severity filter. Print styling includes all findings even when the screen filter hides some. Link expiry is displayed beside scan time. An explicit partial-results notice and provisional grade appear when required checks are unavailable; never imply missing observations are passes. Informational items remain visible by default.
+
+## Verified browser behavior (2026-10-31)
+
+Synthetic browser QA covers 320/768/1280px widths, required consent, loading/empty/partial/error report states, malicious text escaping, severity filtering, print showing all findings, keyboard focus on the filter, and same-page fragment navigation. Grid children must permit shrinking and long report text must wrap. Hash changes must load the newly selected report and ignore stale earlier loads. These checks do not replace a contrast audit, screen-reader review, or 200% zoom walkthrough.

@@ -222,3 +222,5 @@ KavachScan is proprietary and all rights reserved. See [LICENSE](LICENSE).
 Run `python -m kavachscan.cli https://your-authorized-site.example --consent` for JSON on stdout without database persistence. The consent flag is mandatory; `--timeout` accepts 1–30 seconds per operation. CLI execution requires the same network access as web scans.
 
 See [release plan](docs/RELEASE_PLAN.md) for the PDF crosswalk, implemented improvements, accuracy limits, and the remaining customer-product work.
+
+For the latest launch verdict and evidence, read the [production audit](docs/PRODUCTION_AUDIT.md). Deployment checks, backup/restore, and monitoring guidance are in the [operations runbook](docs/OPERATIONS.md).

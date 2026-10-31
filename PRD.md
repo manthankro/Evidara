@@ -115,7 +115,7 @@ Small businesses often depend on a website or an outside developer but lack an a
 - **FR-14:** Persist scan metadata, consent evidence, score/grade, elapsed time, and findings. Do not persist passwords, target page bodies, submitted URL query strings, or authentication material.
 - **FR-15:** Retrieve an unexpired report by UUID and provide JSON and PDF downloads.
 - **FR-16:** Keep reports accessible to anyone holding the UUID for 90 days after creation; clearly disclose this behavior.
-- **FR-17:** Health endpoint returns basic process/service status. It is not a promise that outbound scanning or persistence is healthy.
+- **FR-17:** Health endpoint returns basic process/service status. A separate readiness endpoint checks SQLite schema readability. Neither promises write capacity, backup health, or outbound scanning.
 
 ## 8. Pages and screens
 

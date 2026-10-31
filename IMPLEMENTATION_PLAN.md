@@ -2,7 +2,7 @@
 
 **Planning basis:** `PRD.md`, `DESIGN.md`, `ARCHITECTURE.md`, `DATABASE.md`, `API.md`, and `AGENTS.md`  
 **Status:** MVP foundation is implemented. Target-connection pinning and key report failure states are implemented; deployment controls and manual accessibility/layout review remain.  
-**Last reviewed:** 2026-10-28
+**Last reviewed:** 2026-10-31
 
 ## Phase 0 — Baseline and decisions
 
@@ -242,6 +242,8 @@ Feature-specific unit, integration, authorization, privacy, failure, and user-jo
 
 Each feature has an approved PRD/API/data model update, acceptance tests, operational owner, and evidence that it addresses validated demand.
 
-## Recommended first task
+## Current progress and next task
 
-Complete the Phase 0 security inventory, then implement the Phase 1 validated-address connection behavior with deterministic tests. It protects the most consequential boundary in a service that makes outbound requests to user-supplied hosts and does not require committing to accounts, billing, or infrastructure choices.
+Address pinning, strict consent, 90-day expiry, local PDF export, storage failure responses, connection cleanup, and a schema-readiness endpoint are implemented. See [production audit](docs/PRODUCTION_AUDIT.md) for verified checks and unresolved launch gates. Existing phase descriptions remain the dependency plan, not a statement that all tasks are pending or completed.
+
+The next task is selecting a controlled-pilot deployment and implementing independent outbound egress controls and explicit scan capacity limits. Then validate owned/authorized fixture sites, define backup retention and RPO/RTO, configure monitoring, and complete accessibility review before inviting customers. The accepted report policy is 90-day expiring bearer links; do not ask for that decision again.

@@ -7,3 +7,5 @@
 
 [hidden]{display:none!important}#severity-filter{padding:8px;border:1px solid var(--line);border-radius:6px;background:white;color:var(--ink)}
 @media print{.topbar,.hero,.how-section,.privacy-strip,footer,.report-actions,#severity-filter,label[for="severity-filter"],.report-error{display:none!important}body,main{background:white;color:black;padding:0;max-width:none}.report-section{display:block!important}.score-layout{display:block}.score-card{border:0}.findings-card{max-height:none;overflow:visible;border:0;padding:0}.finding{break-inside:avoid;display:block!important}.report-heading{display:block}.score-ring{border:2px solid #333}.finding p,.owner,.confidence,.disclaimer{color:#333}.fix{background:white;border:1px solid #ddd}}
+.hero>*{min-width:0}.finding h4,.finding p,.fix span,.report-heading h2{overflow-wrap:anywhere}
+@media(max-width:800px){.hero,.score-layout{grid-template-columns:minmax(0,1fr)}}

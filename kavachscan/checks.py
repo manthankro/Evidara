@@ -9,6 +9,7 @@ import ssl
 from datetime import UTC, datetime
 from html.parser import HTMLParser
 from http.cookies import CookieError, SimpleCookie
+from time import monotonic
 from urllib.parse import urljoin, urlparse
 
 import dns.exception
@@ -46,9 +47,13 @@ def public_addresses(host: str) -> list[str]:
 def _connect_public(port: int, addresses: list[str], timeout: float) -> socket.socket:
     """Connect only to addresses already checked as globally routable."""
     last_error: OSError | None = None
+    deadline = monotonic() + timeout
     for address in addresses:
+        remaining = deadline - monotonic()
+        if remaining <= 0:
+            raise TimeoutError("Public connection budget exceeded.")
         try:
-            return socket.create_connection((address, port), timeout=timeout)
+            return socket.create_connection((address, port), timeout=remaining)
         except OSError as exc:
             last_error = exc
     if last_error:
@@ -69,11 +74,15 @@ class _PinnedNetworkBackend(httpcore.SyncBackend):
         requested_host = host.encode("idna").decode("ascii").lower().rstrip(".")
         if requested_host != self.host:
             raise OSError("The HTTP connection host does not match the validated host.")
-        last_error: OSError | None = None
+        last_error: Exception | None = None
+        deadline = monotonic() + (timeout if timeout is not None else 8)
         for address in self.addresses:
+            remaining = deadline - monotonic()
+            if remaining <= 0:
+                raise httpcore.ConnectTimeout("Public connection budget exceeded.")
             try:
-                return super().connect_tcp(address, port, timeout, local_address, socket_options)
-            except OSError as exc:
+                return super().connect_tcp(address, port, remaining, local_address, socket_options)
+            except (OSError, httpcore.NetworkError, httpcore.TimeoutException) as exc:
                 last_error = exc
         if last_error:
             raise last_error
@@ -133,7 +142,13 @@ def validate_target(url: str) -> str:
     candidate = url.strip()
     if len(candidate) > 2048:
         raise ValueError("URL is too long.")
-    parsed = urlparse(candidate if "://" in candidate else "https://" + candidate)
+    if any(ord(char) < 32 or ord(char) == 127 for char in candidate):
+        raise ValueError("Enter a website address without control characters.")
+    try:
+        parsed = urlparse(candidate if "://" in candidate else "https://" + candidate)
+        port = parsed.port
+    except ValueError as exc:
+        raise ValueError("Enter a valid public HTTP or HTTPS website with a standard port.") from exc
     if parsed.scheme not in ("http", "https") or not parsed.hostname:
         raise ValueError("Enter a valid public HTTP or HTTPS website.")
     if parsed.username or parsed.password:
@@ -147,14 +162,14 @@ def validate_target(url: str) -> str:
         pass
     else:
         raise ValueError("Enter a domain name rather than an IP address.")
-    if parsed.port not in (None, 80, 443):
+    if port not in (None, 80, 443):
         raise ValueError("Only standard web ports 80 and 443 are accepted.")
     if parsed.query:
         raise ValueError("Remove query parameters before scanning to avoid including private URL data.")
     addresses = public_addresses(host)
     if not addresses:
         raise ValueError("The domain did not resolve to a public IP address.")
-    return parsed._replace(netloc=host + (f":{parsed.port}" if parsed.port else ""), fragment="").geturl()
+    return parsed._replace(netloc=host + (f":{port}" if port else ""), fragment="").geturl()
 
 
 def _dns(name: str, kind: str) -> list[str]:
@@ -201,6 +216,7 @@ def _http(url: str, timeout: float, user_agent: str) -> tuple[httpx.Response | N
     findings: list[dict] = []
     current = url
     headers = {"User-Agent": user_agent, "Accept": "text/html,*/*;q=0.1", "Accept-Encoding": "identity"}
+    response_started = monotonic()
     for _ in range(4):
         parsed = urlparse(current)
         host = parsed.hostname or ""
@@ -212,13 +228,15 @@ def _http(url: str, timeout: float, user_agent: str) -> tuple[httpx.Response | N
                   client.stream("GET", current, headers={"Range": "bytes=0-131071"}) as streamed):
                 body = bytearray()
                 for chunk in streamed.iter_raw():
+                    if monotonic() - response_started > timeout:
+                        raise httpx.ReadTimeout("Response transfer budget exceeded.")
                     body.extend(chunk[: max(0, 131072 - len(body))])
                     if len(body) >= 131072:
                         break
                 response = httpx.Response(streamed.status_code, headers=streamed.headers,
                                           request=streamed.request, content=bytes(body))
-        except (httpx.HTTPError, OSError) as exc:
-            findings.append(finding("http_reachable", "medium", "Website could not be checked",
+        except (httpx.HTTPError, httpcore.NetworkError, httpcore.TimeoutException, OSError) as exc:
+            findings.append(finding("http_reachable", "info", "Website could not be checked",
                 f"A short public request did not complete ({type(exc).__name__}). This may be a temporary network or configuration issue.",
                 "Ask your website maintainer to confirm the site is publicly reachable.", confidence="low"))
             return None, "", current, findings
@@ -323,7 +341,7 @@ def run_checks(url: str, timeout: float, user_agent: str) -> list[dict]:
                 findings.append(finding("security_txt", "info", "No security.txt contact was found",
                     "A standard public security contact file was not available at the well-known path.",
                     "Consider publishing a security.txt file with an appropriate contact channel.", "Website owner", "medium"))
-        except httpx.HTTPError:
+        except (httpx.HTTPError, httpcore.NetworkError, httpcore.TimeoutException, OSError):
             pass
 
     findings.extend(email_findings(host))

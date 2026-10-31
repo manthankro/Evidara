@@ -2,7 +2,7 @@
 
 **Status:** MVP HTTP contract source of truth  
 **Base path:** same-origin `/api`  
-**Format:** JSON, except static pages and JSON download  
+**Format:** JSON, except static pages and PDF download
 **Last reviewed:** 2026-10-28
 
 ## 1. Conventions
@@ -24,6 +24,10 @@ Returns basic process status. It does not confirm database write ability or outb
 ```json
 {"status":"ok","service":"kavachscan"}
 ```
+
+### `GET /api/ready`
+
+Returns `200 {"status":"ready","service":"kavachscan"}` when both required SQLite tables are readable. Returns safe JSON 503 if storage is unavailable. Responses use `Cache-Control: no-store`. This checks neither database writes/free disk space nor outbound scanning, backups, or alert delivery. `/api/health` remains process liveness.
 
 ### `POST /api/scans`
 
@@ -154,3 +158,9 @@ Consent requires an actual JSON boolean `true`; string and numeric coercion are 
 All scan API responses carry `Cache-Control: no-store` and `Referrer-Policy: no-referrer`. A 429 scan limit response includes `Retry-After: 3600`. The process-local limiter prunes old clients, serializes updates, and caps active client buckets at 10,000 (503 when capacity is exhausted).
 
 Findings distinguish resolver failures (`dns_lookup_incomplete`, informational) from absent records. TLS connectivity failures are informational `tls`; a trusted verifier rejecting a certificate produces high-severity `tls_certificate_invalid`. A score reflects observed findings only; incomplete checks are not passes. Basic DMARC syntax/enforcement checks do not constitute complete SPF/DMARC validation.
+
+## Failure handling audit (2026-10-31)
+
+Report creation, retrieval, and both exports translate SQLite/filesystem unavailability into generic JSON 503 responses. Error responses retain report privacy headers. Malformed URL parser messages do not echo submitted port text. JSON attachment filenames use the canonical stored UUID.
+
+At most two scans execute concurrently in a process. Excess submissions return 503 with `Retry-After: 5` before outbound work; attempts still consume the per-client allowance. This cap is not shared across instances. HTTP transport failures produce informational partial findings and do not reduce the score as a confirmed website defect.

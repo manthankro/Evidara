@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import sqlite3
+from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from uuid import UUID
@@ -22,10 +23,28 @@ def connect() -> sqlite3.Connection:
     return db
 
 
+@contextmanager
+def connection():
+    """Commit/rollback transactions and close connections on every exit path."""
+    db = connect()
+    try:
+        with db:
+            yield db
+    finally:
+        db.close()
+
+
+def check_storage() -> None:
+    """Check schema readability; not a write, backup, or network health guarantee."""
+    with connection() as db:
+        db.execute("SELECT id FROM scans LIMIT 1").fetchone()
+        db.execute("SELECT check_id FROM findings LIMIT 1").fetchone()
+
+
 def purge_expired() -> int:
     """Delete expired reports and their findings transactionally."""
     cutoff = (datetime.now(UTC) - timedelta(days=90)).isoformat()
-    with connect() as db:
+    with connection() as db:
         return db.execute("DELETE FROM scans WHERE created_at <= ?", (cutoff,)).rowcount
 
 
@@ -35,7 +54,7 @@ def report_expiry(report: dict) -> dict:
 
 
 def initialize() -> None:
-    with connect() as db:
+    with connection() as db:
         db.executescript("""
         CREATE TABLE IF NOT EXISTS scans (
           id TEXT PRIMARY KEY, url TEXT NOT NULL, domain TEXT NOT NULL,
@@ -54,7 +73,7 @@ def initialize() -> None:
 
 def save_report(report: dict) -> None:
     purge_expired()
-    with connect() as db:
+    with connection() as db:
         db.execute("INSERT INTO scans VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)", (
             report["id"], report["url"], report["domain"], report["created_at"],
             report["consented_at"], report["disclosure_version"], report["score"],
@@ -70,7 +89,7 @@ def get_report(scan_id: str) -> dict | None:
     except ValueError:
         return None
     purge_expired()
-    with connect() as db:
+    with connection() as db:
         row = db.execute("SELECT * FROM scans WHERE id=?", (scan_id,)).fetchone()
         if row is None:
             return None

@@ -116,9 +116,9 @@ SQLite has no row-level security. Authorization for the MVP is implemented at th
 
 ## 9. Retention, deletion, backup, recovery
 
-- Current MVP has no automated retention, deletion API, or backup/restore procedure.
-- Choose a retention duration and user-request deletion process before a real customer pilot; do not silently retain customer data indefinitely.
-- Local development data can be discarded by the operator, but production deletion must be designed to remove the scan and cascade its findings.
+- Reports expire after 90 days and are automatically deleted with associated findings. No user-facing early deletion API or scheduled off-machine backup service exists.
+- The user approved 90-day retention and expiring bearer links. A user-request early deletion process and backup-retention policy remain operational decisions.
+- Cleanup runs at startup, hourly, and before report reads/writes. Connections close after commit or rollback. See [operations](docs/OPERATIONS.md) for backup/restore guidance; a synthetic roundtrip is tested, but production backups are not configured.
 - Before production, define encrypted backups, access restrictions, backup frequency, recovery point/time objectives, and a restore rehearsal. Do not claim backup coverage until restore is verified.
 
 ## 10. Migration and seed strategy

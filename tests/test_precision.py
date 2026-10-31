@@ -133,3 +133,70 @@ def test_header_and_cookie_values_are_checked(monkeypatch, headers, expected):
     findings = run_checks('https://example.com/', 1, 'test')
     assert expected in [f['check_id'] for f in findings]
     assert next(f for f in findings if f['check_id'] == 'tls')['severity'] == 'info'
+
+
+def test_pinned_transport_network_failure_is_partial_not_a_false_defect(monkeypatch):
+    import httpcore
+
+    from kavachscan.checks import _http
+
+    class FailingTransport:
+        def __init__(self, *args):
+            raise httpcore.ConnectError('fixture connection failure')
+    monkeypatch.setattr('kavachscan.checks.public_addresses', lambda host: ['93.184.216.34'])
+    monkeypatch.setattr('kavachscan.checks._PinnedHTTPTransport', FailingTransport)
+    response, _, _, findings = _http('https://example.com', 1, 'fixture')
+    assert response is None
+    assert findings[0]['check_id'] == 'http_reachable'
+    assert findings[0]['severity'] == 'info'
+
+
+def test_slow_stream_stops_after_transfer_budget(monkeypatch):
+    import httpx
+
+    from kavachscan.checks import _http
+
+    clock = iter([0, 0, 2])
+    monkeypatch.setattr('kavachscan.checks.monotonic', lambda: next(clock))
+    monkeypatch.setattr('kavachscan.checks.public_addresses', lambda host: ['93.184.216.34'])
+    class Stream(httpx.SyncByteStream):
+        def __iter__(self):
+            for _ in range(100):
+                yield b'x'
+    class Transport(httpx.BaseTransport):
+        def handle_request(self, request):
+            return httpx.Response(200, stream=Stream(), request=request)
+    monkeypatch.setattr('kavachscan.checks._PinnedHTTPTransport', lambda *args: Transport())
+    response, _, _, findings = _http('https://example.com', 1, 'fixture')
+    assert response is None
+    assert findings[0]['check_id'] == 'http_reachable'
+
+
+def test_pinned_backend_retries_core_connection_failures(monkeypatch):
+    import httpcore
+
+    from kavachscan.checks import _PinnedNetworkBackend
+
+    marker = object()
+    def connect(_backend, address, *args):
+        if address == '93.184.216.34':
+            raise httpcore.ConnectError('fixture')
+        return marker
+    monkeypatch.setattr(httpcore.SyncBackend, 'connect_tcp', connect)
+    backend = _PinnedNetworkBackend('example.com', ['93.184.216.34', '1.1.1.1'])
+    assert backend.connect_tcp('example.com', 443, timeout=1) is marker
+
+
+def test_public_address_retries_share_one_connection_budget(monkeypatch):
+    from kavachscan.checks import _connect_public
+
+    ticks = iter([0, 0, 2])
+    attempts = []
+    monkeypatch.setattr('kavachscan.checks.monotonic', lambda: next(ticks))
+    def unavailable(address, timeout):
+        attempts.append(address)
+        raise OSError('fixture')
+    monkeypatch.setattr('kavachscan.checks.socket.create_connection', unavailable)
+    with pytest.raises(TimeoutError):
+        _connect_public(443, ['93.184.216.34', '1.1.1.1'], 1)
+    assert len(attempts) == 1
