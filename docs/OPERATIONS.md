@@ -17,7 +17,7 @@ The build context excludes local `.env` files, database directory, virtual envir
 - Monitor filesystem capacity, read-only/permission errors, 5xx rates, worker occupancy and scan duration, restarts, and the safe scheduled-cleanup error message. Do not persist request bodies, report IDs, target URLs, or page contents in monitoring.
 - Suggested initial alert rule: repeated readiness failure across multiple consecutive checks rather than a single transient failure. Assign an operator and test notification delivery before launch. No alert receiver or schedule is configured by this repository.
 - Test outbound connectivity only against expressly authorized fixtures. Package registry access does not prove that the pinned scanner transport works in the deployment.
-- Rate limits are process-local and reset on restart. Do not add multiple workers/replicas and assume limits coordinate. Two scans may run concurrently per process. Excess work is rejected with 503 and Retry-After: 5. Fleet-wide admission controls and hard whole-scan deadlines remain deployment work.
+- Rate limits are process-local and reset on restart. Do not add multiple workers/replicas and assume limits coordinate. Two scans may run concurrently per process. Excess work is rejected with 503 and Retry-After: 5. Whole-scan checks now run under a parent-enforced subprocess deadline. Fleet-wide admission controls, request-upload deadlines and host resource limits remain deployment work.
 
 ## Backup and restore
 

@@ -111,7 +111,7 @@ All variables are optional for local use. The application **does not load .env f
 | --- | --- | --- |
 | `KAVACHSCAN_DATA_DIR` | `./data` | SQLite directory; use protected persistent storage in deployment |
 | `KAVACHSCAN_MAX_SCANS_PER_HOUR` | `5` | Per-client rolling-hour limit, in process memory |
-| `KAVACHSCAN_TIMEOUT_SECONDS` | `8` | Individual network-operation timeout, not a hard whole-scan deadline |
+| `KAVACHSCAN_TIMEOUT_SECONDS` | `8` | Individual network-operation timeout, separate from the parent-enforced whole-scan deadline |
 | `KAVACHSCAN_USER_AGENT` | `KavachScan/0.1 (authorized passive checks)` | Outbound HTTP scanner identification |
 
 The service allows two simultaneous scans per process. Limits reset on restart and do not coordinate across replicas. [Configuration details](docs/CONFIGURATION.md).
@@ -133,7 +133,7 @@ CLI syntax: `python -m kavachscan.cli YOUR_AUTHORIZED_URL --consent`. Use `--hel
 ```mermaid
 flowchart TD
     UI[Browser: static HTML / CSS / JavaScript] --> API[FastAPI: consent, validation and limits]
-    API --> Scanner[Bounded synchronous scanner]
+    API --> Scanner[Disposable scanner process with deadline]
     Scanner --> Web[HTTPX / httpcore: validated IP pinning]
     Scanner --> TLS[Python ssl / socket: public TLS]
     Scanner --> DNS[dnspython: bounded DNS lookups]
@@ -173,7 +173,7 @@ assets/          Preserved earlier brand asset
 
 - **Permission first:** explicit consent is required before scanning. No login attempts, exploit payloads, brute force, broad crawling, or private-page access.
 - **Destination safety:** reject IP literals, URL credentials/query strings, unsupported ports/schemes and non-public addresses. Validate A/AAAA results; pin HTTP/TLS connections to validated public IPs. Revalidate redirects, refuse cross-domain redirects and HTTPS downgrades. Infrastructure egress isolation remains a launch gate.
-- **Bounded work:** a response-size cap, per-operation timeouts, transfer checks, address-retry budgets and per-process rate/capacity limits. These do not provide a hard whole-scan deadline or fleet-wide abuse protection.
+- **Bounded work:** a response-size cap, per-operation timeouts, transfer checks, address-retry budgets and per-process rate/capacity limits. The parent process now additionally enforces a whole-scan deadline; fleet-wide abuse protection remains external.
 - **Minimal persistence:** store report metadata, consent time/disclosure version, findings and scores. Do not store passwords, target bodies, cookies, raw headers or request IPs. No third-party AI processing.
 - **Private by link secrecy:** anyone holding a report UUID can read/export it for 90 days. Reports then expire and are purged. No authenticated account or early revocation exists. Downloaded files and operator backups do not automatically expire.
 - **Operational care:** access logs are disabled in documented startup commands; keep report IDs and customer targets out of proxy logs and public issues. Stored consent metadata is not a comprehensive audit-log service. Configure encrypted storage/backups, alerts and recovery before a pilot.
@@ -202,3 +202,7 @@ Read [CONTRIBUTING.md](CONTRIBUTING.md) and [AGENTS.md](AGENTS.md) before propos
 KavachScan is **proprietary; all rights reserved**. The existing [LICENSE](LICENSE) does not grant an open-source license. No licensing change is made by this presentation update.
 
 Project: [manthankro/KavachScan](https://github.com/manthankro/KavachScan) · Maintainer profile: [manthankro](https://github.com/manthankro). No support email or public deployment is advertised without a verified destination.
+
+## Whole-scan execution budget
+
+`KAVACHSCAN_SCAN_DEADLINE_SECONDS` defaults to `90` (finite 5–180 seconds). API/CLI execute DNS validation and all checks in a disposable process terminated at that wall-clock deadline; API timeout returns 504 and stores no report. The per-operation `KAVACHSCAN_TIMEOUT_SECONDS` remains separate (finite 1–30 seconds). Actual mutation bodies are limited to 8 KiB before parsing (413), even when streamed or falsely declared. Startup/host/proxy resource and independent egress controls are still required. See [reliability evidence](docs/RELIABILITY_PASS.md).

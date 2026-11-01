@@ -67,3 +67,7 @@ The local runtime cannot supply an unselected hosting provider, public domain, a
 | 20: Final audit | NOT READY for unrestricted public launch; evidence and closure criteria recorded in this document. |
 
 Recommended next task: select a controlled staging environment and authorized test targets, then implement and validate egress isolation, hard scan deadlines, deployment resource limits, and private operational monitoring before onboarding customers.
+
+## Follow-up reliability pass
+
+The code-level whole-scan deadline and request-byte gates are now implemented: see [RELIABILITY_PASS.md](RELIABILITY_PASS.md). Earlier tables describe the original audit state. Independent egress restrictions, fleet-wide resource controls, deployment/accuracy/accessibility and backup/alert acceptance remain open.

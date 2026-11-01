@@ -20,7 +20,9 @@ from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, StrictBool
 
-from .checks import run_checks, validate_target
+from .body_limit import BodyLimit
+from .checks import validate_target
+from .execution import ScanDeadlineExceeded, run_checks
 from .pdf_report import render_pdf
 from .scoring import score_findings
 from .storage import (
@@ -60,6 +62,8 @@ async def lifespan(_app: FastAPI):
 
 app = FastAPI(title="KavachScan", version="0.1.0",
               description="Consent-based passive public website security checks.", lifespan=lifespan)
+app.add_middleware(BodyLimit)
+
 @app.middleware("http")
 async def privacy_headers(request: Request, call_next):
     response = await call_next(request)
@@ -149,12 +153,14 @@ def create_scan(payload: ScanRequest, request: Request) -> dict:
 
 def _create_report(payload: ScanRequest) -> dict:
     try:
-        url = validate_target(payload.url)
+        url = validate_target(payload.url, resolve=False)
         started = monotonic()
         findings = run_checks(url, float(os.getenv("KAVACHSCAN_TIMEOUT_SECONDS", "8")),
                               os.getenv("KAVACHSCAN_USER_AGENT", "KavachScan/0.1 (authorized passive checks)"))
+    except ScanDeadlineExceeded as exc:
+        raise HTTPException(504, "Scan time budget exceeded. No complete report was saved. Try again later.") from exc
     except ValueError as exc:
-        raise HTTPException(422, str(exc)) from exc
+        raise HTTPException(422, "Enter a valid public website; destination validation must complete safely.") from exc
     except Exception as exc:
         raise HTTPException(502, "The site could not be scanned safely. Check the URL and try again.") from exc
     score, grade = score_findings(findings)

@@ -326,3 +326,7 @@ Revisit a decision only when customer evidence, risk, or operating scale makes i
 See [production audit](docs/PRODUCTION_AUDIT.md) and [operations runbook](docs/OPERATIONS.md) for current evidence and launch gates. Connections now close deterministically after commit/rollback. Docker supports an optional BuildKit `proxy_ca` secret for pip trust in managed environments; it is not copied into image layers. `.dockerignore` excludes local environment files, databases, caches, and Git metadata from build context.
 
 The audit added a two-scan per-process admission cap (503 with Retry-After: 5 when busy), shared connection budgets across validated-address retries, and elapsed-time checks between streamed response chunks. Individual socket reads retain their timeouts; these are not a hard deadline for the entire HTTP/DNS/TLS scan. Pinned httpcore network/timeout errors become informational partial findings instead of escaping the HTTP check.
+
+## Scan execution boundary
+
+API/CLI syntax-normalize without network work, then run validation and checks through `kavachscan.execution` in a disposable subprocess. DNS validation, IP pinning, redirect checks and all scan operations are inside the default 90-second parent deadline. Timeout does not save a report. `body_limit.py` enforces actual mutation bytes before parsing. The child is not an OS security sandbox; see docs/RELIABILITY_PASS.md for limits and validation.

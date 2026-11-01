@@ -138,7 +138,7 @@ class _PinnedHTTPTransport(httpx.BaseTransport):
         self.pool.close()
 
 
-def validate_target(url: str) -> str:
+def validate_target(url: str, *, resolve: bool = True) -> str:
     candidate = url.strip()
     if len(candidate) > 2048:
         raise ValueError("URL is too long.")
@@ -166,9 +166,10 @@ def validate_target(url: str) -> str:
         raise ValueError("Only standard web ports 80 and 443 are accepted.")
     if parsed.query:
         raise ValueError("Remove query parameters before scanning to avoid including private URL data.")
-    addresses = public_addresses(host)
-    if not addresses:
-        raise ValueError("The domain did not resolve to a public IP address.")
+    if resolve:
+        addresses = public_addresses(host)
+        if not addresses:
+            raise ValueError("The domain did not resolve to a public IP address.")
     return parsed._replace(netloc=host + (f":{port}" if port else ""), fragment="").geturl()
 
 

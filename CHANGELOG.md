@@ -22,3 +22,7 @@ Entries describe repository work, not published releases or production deploymen
 - Improved DNS, TLS, header, cookie and mixed-content precision; added consent-first CLI.
 - Added local PDF exports, print/filter behavior and approved 90-day report expiry.
 - Fixed installable-package static assets. See commit b1c9d68.
+
+## Reliability pass
+- Parent-enforced whole-scan subprocess deadline for API/CLI; no report is saved on timeout.
+- Enforce 8 KiB actual mutation bodies before JSON parsing and finite scan timing configuration.

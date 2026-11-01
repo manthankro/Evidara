@@ -5,7 +5,8 @@ import json
 import sys
 from datetime import UTC, datetime
 
-from .checks import run_checks, validate_target
+from .checks import validate_target
+from .execution import ScanDeadlineExceeded, run_checks
 from .scoring import score_findings
 
 
@@ -20,9 +21,9 @@ def main() -> int:
     if not 1 <= args.timeout <= 30:
         parser.error("--timeout must be between 1 and 30 seconds")
     try:
-        url = validate_target(args.url)
+        url = validate_target(args.url, resolve=False)
         findings = run_checks(url, args.timeout, "KavachScan/0.1 (authorized passive checks)")
-    except (ValueError, OSError):
+    except (ValueError, OSError, RuntimeError, ScanDeadlineExceeded):
         print("The target could not be checked safely. Review the URL and network configuration.", file=sys.stderr)
         return 1
     score, grade = score_findings(findings)

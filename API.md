@@ -164,3 +164,7 @@ Findings distinguish resolver failures (`dns_lookup_incomplete`, informational) 
 Report creation, retrieval, and both exports translate SQLite/filesystem unavailability into generic JSON 503 responses. Error responses retain report privacy headers. Malformed URL parser messages do not echo submitted port text. JSON attachment filenames use the canonical stored UUID.
 
 At most two scans execute concurrently in a process. Excess submissions return 503 with `Retry-After: 5` before outbound work; attempts still consume the per-client allowance. This cap is not shared across instances. HTTP transport failures produce informational partial findings and do not reduce the score as a confirmed website defect.
+
+## Whole-scan execution budget
+
+`KAVACHSCAN_SCAN_DEADLINE_SECONDS` defaults to `90` (finite 5–180 seconds). API/CLI execute DNS validation and all checks in a disposable process terminated at that wall-clock deadline; API timeout returns 504 and stores no report. The per-operation `KAVACHSCAN_TIMEOUT_SECONDS` remains separate (finite 1–30 seconds). Actual mutation bodies are limited to 8 KiB before parsing (413), even when streamed or falsely declared. Startup/host/proxy resource and independent egress controls are still required. See [reliability evidence](docs/RELIABILITY_PASS.md).

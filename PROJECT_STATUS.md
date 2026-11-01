@@ -14,3 +14,7 @@ The [production audit](docs/PRODUCTION_AUDIT.md) records 67 passing tests and br
 This presentation update adds an original vector logo family, local social artwork, an implementation-based README, environment reference, brand guidelines and scanner methodology. It does not alter scanner logic, database schema, deployment configuration or application UI.
 
 Next engineering task: select a controlled staging environment and authorized fixtures, then validate infrastructure egress, hard whole-scan deadlines, fleet-level resource controls, encrypted off-machine backup/restore and private alert delivery. Obtain legal review before publishing DPDP guidance. Preserve the approved 90-day report policy.
+
+## Reliability update
+
+Whole-scan subprocess deadline and actual request-byte limits are implemented and regression-tested. See docs/RELIABILITY_PASS.md. Independent egress isolation, deployment hardening and customer-environment acceptance remain open; the prior unrestricted public-launch verdict is not changed.
