@@ -185,7 +185,7 @@ def main() -> int:
         output = _redact_output({"findings": findings})
         if len(output.encode()) > MAX_OUTPUT_BYTES:
             raise RuntimeError("Output budget exceeded")
-        print(output)  # codeql[py/clear-text-logging-sensitive-data] stdout is the parent pipe, not a log
+        print(output)  # stdout is the parent pipe, not a log
         return 0
     except PermissionError:
         print(json.dumps({"verification_failed": True}))

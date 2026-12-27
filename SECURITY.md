@@ -13,7 +13,7 @@ Use GitHub's private vulnerability reporting for this repository:
 Do not include secrets or customer data in a public issue. Include reproduction steps, impact, and a safe proof of concept.
 (Repository maintainers: enable it under Settings -> Security -> "Private vulnerability reporting" if the form is unavailable.)
 
-Maintainer settings checklist (Settings -> Security / Branches): enable private vulnerability reporting, Dependabot alerts, and automated security fixes; protect `main` requiring the CI checks; disable CodeQL default setup (the advanced workflow in ci.yml covers it; running both duplicates scans), and disconnect any legacy Vercel Git integration for this repository (`vercel.json` sets `git.deploymentEnabled: false`, but removing the project link is cleaner — this app is not deployed on Vercel).
+Maintainer settings checklist (Settings -> Security / Branches): enable private vulnerability reporting, Dependabot alerts, and automated security fixes; protect `main` requiring the CI checks; disable CodeQL default setup (the advanced workflow in ci.yml covers it; running both duplicates scans) — until then, dismiss the one remaining default-setup alert in `evidara/execution.py` (clear-text logging at the child-process `print`) as a false positive: stdout there is the parent pipe, findings pass through the `_redact_findings` field allowlist, and matched secret values are never emitted, and disconnect any legacy Vercel Git integration for this repository (`vercel.json` sets `git.deploymentEnabled: false`, but removing the project link is cleaner — this app is not deployed on Vercel).
 
 ## Operational guidance
 
