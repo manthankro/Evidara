@@ -1,0 +1,32 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*.*.*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Verify tag matches package version
+        run: |
+          python -m pip install -e .
+          TAG="${GITHUB_REF_NAME#v}"
+          VER=$(python -c "import evidara; print(evidara.__version__)")
+          if [ "$TAG" != "$VER" ]; then
+            echo "Tag v$TAG does not match evidara.__version__ ($VER). Bump evidara/__init__.py first."
+            exit 1
+          fi
+      - run: python -m pip install build && python -m build
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*
+          generate_release_notes: true

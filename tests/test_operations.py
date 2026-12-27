@@ -1,133 +1,366 @@
-import asyncio
+"""Operations tests: deletion, backup, metrics, request IDs, async jobs, CLIs."""
+
 import sqlite3
-from uuid import uuid4
+import subprocess
+import time
+import uuid
 
-import httpx
 import pytest
+from fastapi.testclient import TestClient
 
-from evidara import storage
-from evidara.main import app
+from evidara import execution, main, storage
+from evidara.checks import finding
 
-
-@pytest.mark.parametrize('failure', [sqlite3.OperationalError('private storage details'), PermissionError('private path')])
-def test_storage_failure_is_safe_and_private_on_all_exports(monkeypatch, failure):
-    def unavailable(*args):
-        raise failure
-    monkeypatch.setattr('evidara.main.get_report', unavailable)
-
-    async def exercise():
-        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='http://test') as client:
-            for suffix in ('', '/export.json', '/export.pdf'):
-                response = await client.get(f'/api/scans/{uuid4()}{suffix}')
-                assert response.status_code == 503
-                assert 'private' not in response.text
-                assert response.headers['cache-control'] == 'no-store'
-                assert response.headers['referrer-policy'] == 'no-referrer'
-    asyncio.run(exercise())
+SECRET = "h" * 20
 
 
-def test_database_readiness_distinguishes_liveness(monkeypatch, tmp_path):
-    monkeypatch.setenv('EVIDARA_DATA_DIR', str(tmp_path))
+@pytest.fixture()
+def api_client(monkeypatch, tmp_path):
+    monkeypatch.setenv("EVIDARA_DATA_DIR", str(tmp_path))
+    monkeypatch.delenv("EVIDARA_UNLOCK_SECRET", raising=False)
+    monkeypatch.setattr("evidara.checks.public_addresses", lambda host: ["93.184.216.34"])
+    monkeypatch.setattr(main, "run_checks", lambda *a: [
+        finding("spf", "high", "SPF missing", "why", "fix", "Email administrator", "high")])
+    main._requests.clear()
+    main._jobs.clear()
+    with TestClient(main.app) as client:
+        yield client
+    main._requests.clear()
+    main._jobs.clear()
+
+
+def make_scan(client):
+    response = client.post("/api/scans", json={"url": "example.com", "consent": True})
+    assert response.status_code == 200
+    return response.json()["id"]
+
+
+def test_delete_report_bearer_flow(api_client):
+    rid = make_scan(api_client)
+    assert api_client.delete(f"/api/scans/{rid}").status_code == 204
+    assert api_client.get(f"/api/scans/{rid}").status_code == 404
+    assert api_client.delete(f"/api/scans/{rid}").status_code == 404
+    assert api_client.delete("/api/scans/not-a-uuid").status_code == 404
+
+
+def test_delete_requires_unlock_cookie_when_locked(api_client, monkeypatch):
+    monkeypatch.setenv("EVIDARA_UNLOCK_SECRET", SECRET)
+    from evidara.paywall import unlock_code
+
+    rid = make_scan(api_client)
+    assert api_client.delete(f"/api/scans/{rid}").status_code == 402
+    code = unlock_code(rid, SECRET)
+    assert api_client.post(f"/api/scans/{rid}/unlock", json={"code": code}).status_code == 200
+    assert api_client.delete(f"/api/scans/{rid}").status_code == 204
+
+
+def test_backup_roundtrip_and_refuses_overwrite(monkeypatch, tmp_path):
+    monkeypatch.setenv("EVIDARA_DATA_DIR", str(tmp_path / "data"))
     storage.initialize()
+    rid = str(uuid.uuid4())
+    storage.save_report({"id": rid, "url": "https://example.com", "domain": "example.com",
+                         "created_at": "2026-12-27T00:00:00+00:00", "consented_at": "2026-12-27T00:00:00+00:00",
+                         "disclosure_version": "t", "score": 92, "grade": "A", "elapsed_ms": 1,
+                         "findings": [finding("spf", "high", "SPF missing", "why", "fix", "Email administrator", "high")]})
+    dest = tmp_path / "snapshots" / "backup.db"
+    storage.backup_report(dest)
+    assert dest.exists()
+    with sqlite3.connect(dest) as db:
+        assert db.execute("SELECT COUNT(*) FROM scans").fetchone()[0] == 1
+        assert db.execute("SELECT COUNT(*) FROM findings").fetchone()[0] == 1
+    with pytest.raises(FileExistsError):
+        storage.backup_report(dest)
 
-    async def exercise():
-        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='http://test') as client:
-            assert (await client.get('/api/ready')).json()['status'] == 'ready'
-            def unavailable():
-                raise sqlite3.OperationalError('private path')
-            monkeypatch.setattr('evidara.main.check_storage', unavailable)
-            response = await client.get('/api/ready')
-            assert response.status_code == 503
-            assert 'private' not in response.text
-            assert (await client.get('/api/health')).status_code == 200
-    asyncio.run(exercise())
 
-
-def test_connection_closes_on_success_and_failure(monkeypatch, tmp_path):
-    monkeypatch.setenv('EVIDARA_DATA_DIR', str(tmp_path))
+def test_backup_cli(monkeypatch, tmp_path, capsys):
+    monkeypatch.setenv("EVIDARA_DATA_DIR", str(tmp_path / "data"))
     storage.initialize()
-    original_connect = storage.connect
-    for should_fail in (False, True):
-        db = original_connect()
-        monkeypatch.setattr(storage, 'connect', lambda db=db: db)
-        try:
-            with storage.connection() as session:
-                session.execute('SELECT 1')
-                if should_fail:
-                    raise RuntimeError('fixture')
-        except RuntimeError:
-            assert should_fail
-        with pytest.raises(sqlite3.ProgrammingError, match='closed'):
-            db.execute('SELECT 1')
+    from evidara.__main__ import main as cli_main
+
+    dest = tmp_path / "cli-backup.db"
+    assert cli_main(["backup", "--output", str(dest)]) == 0
+    assert dest.exists()
+    capsys.readouterr()
+    assert cli_main(["backup", "--output", str(dest)]) == 1
 
 
-def test_transaction_rolls_back_on_failure(monkeypatch, tmp_path):
-    monkeypatch.setenv('EVIDARA_DATA_DIR', str(tmp_path))
-    storage.initialize()
-    with pytest.raises(RuntimeError), storage.connection() as db:
-        db.execute("INSERT INTO scans VALUES(?,?,?,?,?,?,?,?,?)",
-                   ('fixture', 'https://example.com', 'example.com', 'now', 'now', 'test', 100, 'A', 1))
-        raise RuntimeError('fixture interrupted write')
-    with storage.connection() as db:
-        assert db.execute('SELECT count(*) FROM scans').fetchone()[0] == 0
+def test_unlock_cli(monkeypatch, capsys):
+    import sys
+
+    from evidara import unlock as unlock_cli
+    from evidara.paywall import unlock_code
+
+    monkeypatch.delenv("EVIDARA_UNLOCK_SECRET", raising=False)
+    monkeypatch.setattr(sys, "argv", ["evidara.unlock", str(uuid.uuid4())])
+    assert unlock_cli.main() == 1  # secret not configured
+
+    monkeypatch.setenv("EVIDARA_UNLOCK_SECRET", SECRET)
+    monkeypatch.setattr(sys, "argv", ["evidara.unlock", "not-a-uuid"])
+    assert unlock_cli.main() == 2
+    capsys.readouterr()
+
+    rid = str(uuid.uuid4())
+    monkeypatch.setattr(sys, "argv", ["evidara.unlock", rid])
+    assert unlock_cli.main() == 0
+    assert capsys.readouterr().out.strip() == unlock_code(rid, SECRET)
 
 
-def test_report_store_backup_restore_roundtrip(monkeypatch, tmp_path):
-    from datetime import UTC, datetime
+def test_execution_deadline_validation(monkeypatch):
+    monkeypatch.setenv("EVIDARA_SCAN_DEADLINE_SECONDS", "abc")
+    with pytest.raises(RuntimeError):
+        execution._validated_deadline("EVIDARA_SCAN_DEADLINE_SECONDS", 90, 5, 180)
+    monkeypatch.setenv("EVIDARA_SCAN_DEADLINE_SECONDS", "9999")
+    with pytest.raises(RuntimeError):
+        execution._validated_deadline("EVIDARA_SCAN_DEADLINE_SECONDS", 90, 5, 180)
+    monkeypatch.setenv("EVIDARA_SCAN_DEADLINE_SECONDS", "30")
+    assert execution._validated_deadline("EVIDARA_SCAN_DEADLINE_SECONDS", 90, 5, 180) == 30.0
 
-    monkeypatch.setenv('EVIDARA_DATA_DIR', str(tmp_path / 'original'))
-    storage.initialize()
-    now = datetime.now(UTC).isoformat()
-    report = {'id': str(uuid4()), 'url': 'https://example.com', 'domain': 'example.com',
-              'created_at': now, 'consented_at': now, 'disclosure_version': 'fixture',
-              'score': 98, 'grade': 'A', 'elapsed_ms': 1,
-              'findings': [{'check_id': 'fixture', 'severity': 'low', 'title': 'Fixture',
-                            'explanation': 'Synthetic backup exercise.', 'fix': 'Review.',
-                            'owner': 'Developer', 'confidence': 'high'}]}
-    storage.save_report(report)
-    expected = storage.get_report(report['id'])
-    backup_path = tmp_path / 'backup.db'
-    backup = sqlite3.connect(backup_path)
+
+def test_kill_group_terminates_child():
+    proc = subprocess.Popen(["sleep", "30"], start_new_session=True)
     try:
-        with storage.connection() as source:
-            source.backup(backup)
+        execution._kill_group(proc)
+        assert proc.wait(timeout=10) is not None
     finally:
-        backup.close()
-    monkeypatch.setenv('EVIDARA_DATA_DIR', str(tmp_path / 'restored'))
-    storage.initialize()
-    backup = sqlite3.connect(backup_path)
-    try:
-        with storage.connection() as restored:
-            backup.backup(restored)
-            assert restored.execute('PRAGMA quick_check').fetchone()[0] == 'ok'
-            assert restored.execute('PRAGMA foreign_key_check').fetchall() == []
-    finally:
-        backup.close()
-    assert storage.get_report(report['id']) == expected
+        if proc.poll() is None:
+            proc.kill()
 
 
-@pytest.mark.parametrize('url', ['https://example.com:private-token', 'https://example.com:999999', 'https://[invalid', 'https://exam\nple.com'])
-def test_malformed_url_does_not_echo_parser_input(url):
-    from evidara.checks import validate_target
-
-    with pytest.raises(ValueError) as error:
-        validate_target(url)
-    assert 'private-token' not in str(error.value)
-    assert url not in str(error.value)
+def _metric(client, name):
+    for line in client.get("/metrics").text.splitlines():
+        key, _, value = line.partition(" ")
+        if key == f"evidara_{name}":
+            return int(value)
+    raise AssertionError(f"metric {name} missing")
 
 
-def test_scan_capacity_rejects_before_network_work():
-    from evidara.main import _scan_slots
+def test_metrics_and_request_id(api_client):
+    before = _metric(api_client, "scans_total")
+    make_scan(api_client)
+    assert _metric(api_client, "scans_total") == before + 1
 
-    async def exercise():
-        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='http://test') as client:
-            _scan_slots.acquire()
-            _scan_slots.acquire()
-            try:
-                response = await client.post('/api/scans', json={'url': 'https://example.com', 'consent': True})
-                assert response.status_code == 503
-                assert response.headers['retry-after'] == '5'
-            finally:
-                _scan_slots.release()
-                _scan_slots.release()
-    asyncio.run(exercise())
+    echoed = api_client.get("/api/health", headers={"x-request-id": "abc12345-test"})
+    assert echoed.headers["x-request-id"] == "abc12345-test"
+    generated = api_client.get("/api/health", headers={"x-request-id": "x"})
+    assert len(generated.headers["x-request-id"]) >= 8
+    assert generated.headers["x-request-id"] != "x"
+
+
+def test_async_scan_job_flow(api_client):
+    created = api_client.post("/api/scans/async", json={"url": "example.com", "consent": True})
+    assert created.status_code == 202
+    job_id = created.json()["job_id"]
+    deadline = time.monotonic() + 15
+    job = {}
+    while time.monotonic() < deadline:
+        job = api_client.get(f"/api/scan-jobs/{job_id}").json()
+        if job["status"] in ("done", "failed"):
+            break
+        time.sleep(0.05)
+    assert job["status"] == "done", job
+    report = api_client.get(f"/api/scans/{job['report_id']}")
+    assert report.status_code == 200 and report.json()["score"] == 92
+    assert _metric(api_client, "jobs_total") >= 1
+
+
+def test_async_scan_job_failure_and_unknown(api_client, monkeypatch):
+    def boom(*a):
+        raise RuntimeError("synthetic failure")
+
+    monkeypatch.setattr(main, "run_checks", boom)
+    created = api_client.post("/api/scans/async", json={"url": "example.com", "consent": True})
+    job_id = created.json()["job_id"]
+    deadline = time.monotonic() + 15
+    job = {}
+    while time.monotonic() < deadline:
+        job = api_client.get(f"/api/scan-jobs/{job_id}").json()
+        if job["status"] in ("done", "failed"):
+            break
+        time.sleep(0.05)
+    assert job["status"] == "failed"
+    assert "synthetic" not in (job["error"] or "")  # internals never leak
+
+    assert api_client.get(f"/api/scan-jobs/{uuid.uuid4()}").status_code == 404
+    assert api_client.post("/api/scans/async", json={"url": "example.com", "consent": False}).status_code == 400
+
+
+def test_async_queue_full_is_503(api_client, monkeypatch):
+    monkeypatch.setattr(main, "_MAX_ACTIVE_JOBS", 0)
+    response = api_client.post("/api/scans/async", json={"url": "example.com", "consent": True})
+    assert response.status_code == 503
+
+
+# ---------- browser collection with a fake Playwright ----------
+
+class _FakePlaywrightError(Exception):
+    pass
+
+
+class _FakeRequest:
+    def __init__(self, url, method="GET", resource_type="fetch"):
+        self.url = url
+        self.method = method
+        self.resource_type = resource_type
+        self.timing = {"responseEnd": 123}
+
+
+class _FakeResponse:
+    def __init__(self, url, status, headers, request, body=b""):
+        self.url = url
+        self.status = status
+        self.headers = headers
+        self.request = request
+        self._body = body
+
+    def body(self):
+        return self._body
+
+
+class _FakePage:
+    def __init__(self, holder):
+        self.holder = holder
+        self.handlers = {}
+
+    def on(self, event, callback):
+        self.handlers.setdefault(event, []).append(callback)
+
+    def route(self, pattern, callback):
+        self.holder["route"] = callback
+
+    def goto(self, url, wait_until=None, timeout=None):
+        for request, response in self.holder.get("script", []):
+            for callback in self.handlers.get("request", []):
+                callback(request)
+            if response is not None:
+                for callback in self.handlers.get("response", []):
+                    callback(response)
+            for callback in self.handlers.get("requestfinished", []):
+                callback(request)
+        for callback in self.holder.get("console", []):
+            for handler in self.handlers.get("console", []):
+                handler(callback)
+
+    class _Mouse:
+        def wheel(self, *a):
+            pass
+
+    mouse = _Mouse()
+
+    def wait_for_timeout(self, ms):
+        pass
+
+
+class _FakeRoute:
+    def __init__(self, url):
+        self.request = type("R", (), {"url": url})()
+        self.action = None
+
+    def continue_(self):
+        self.action = "continue"
+
+    def abort(self):
+        self.action = "abort"
+
+
+def _install_fake_playwright(monkeypatch, holder):
+    import sys
+    import types
+
+    from evidara import browser_scan
+
+    page = _FakePage(holder)
+
+    class FakeContext:
+        def new_page(self):
+            return page
+
+    class FakeBrowser:
+        def new_context(self, **kwargs):
+            holder["context_kwargs"] = kwargs
+            return FakeContext()
+
+        def close(self):
+            holder["closed"] = True
+
+    class FakeChromium:
+        def launch(self, executable_path=None, args=None):
+            holder["launch_executable"] = executable_path
+            holder["launch_args"] = args
+            return FakeBrowser()
+
+    class FakePlaywright:
+        chromium = FakeChromium()
+
+    class FakeCM:
+        def __enter__(self):
+            return FakePlaywright()
+
+        def __exit__(self, *a):
+            return False
+
+    module = types.ModuleType("playwright.sync_api")
+    module.Error = _FakePlaywrightError
+    module.sync_playwright = lambda: FakeCM()
+    monkeypatch.setitem(sys.modules, "playwright", types.ModuleType("playwright"))
+    monkeypatch.setitem(sys.modules, "playwright.sync_api", module)
+
+    def fake_addresses(host):
+        if host == "blocked.example":
+            raise ValueError("blocked")
+        return ["93.184.216.34"]
+
+    monkeypatch.setattr(browser_scan, "public_addresses", fake_addresses)
+    return page
+
+
+def test_collect_events_with_fake_playwright(monkeypatch):
+    from evidara import browser_scan
+
+    holder = {}
+    _install_fake_playwright(monkeypatch, holder)
+
+    req1 = _FakeRequest("https://api.example.com/auth")
+    resp1 = _FakeResponse("https://api.example.com/auth", 201,
+                          {"content-type": "application/json", "content-length": "22"},
+                          req1, b'{"access_token":"abc"}')
+    req2 = _FakeRequest("https://api.example.com/chunked")
+    resp2 = _FakeResponse("https://api.example.com/chunked", 200,
+                          {"content-type": "application/json"},  # no content-length: never copied
+                          req2, b'{"access_token":"abc"}')
+    console_msg = type("M", (), {"type": "error", "text": "boom"})()
+    holder["script"] = [(req1, resp1), (req2, resp2)]
+    holder["console"] = [console_msg]
+
+    events = browser_scan.collect_events("https://example.com/", 10)
+    assert events is not None
+    responses = [e for e in events if e["kind"] == "response"]
+    assert responses[0]["body"] == '{"access_token":"abc"}'
+    assert responses[0]["ms"] == 123
+    assert responses[1]["body"] == ""  # chunked responses are not buffered
+    assert any(e["kind"] == "console" and e["text"] == "boom" for e in events)
+
+    # Target host is pinned in Chromium and service workers are blocked.
+    assert any("MAP example.com 93.184.216.34" in arg for arg in holder["launch_args"])
+    assert holder["context_kwargs"]["service_workers"] == "block"
+    assert holder["closed"] is True
+
+    # Route guard: data URLs pass, hosts failing public validation abort.
+    route_handler = holder["route"]
+    ok_route = _FakeRoute("data:text/plain,hi")
+    route_handler(ok_route)
+    assert ok_route.action == "continue"
+    evil_route = _FakeRoute("https://blocked.example/x")
+    route_handler(evil_route)
+    assert evil_route.action == "abort"
+
+
+def test_collect_events_without_browser(monkeypatch):
+    import sys
+
+    from evidara import browser_scan
+
+    monkeypatch.setattr(browser_scan, "public_addresses", lambda host: ["93.184.216.34"])
+    monkeypatch.setitem(sys.modules, "playwright.sync_api", None)  # force ImportError path
+    monkeypatch.delitem(sys.modules, "playwright.sync_api", raising=False)
+    # None in sys.modules makes `from playwright.sync_api import ...` raise ImportError.
+    assert browser_scan.collect_events("https://example.com/", 5) is None

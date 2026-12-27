@@ -3,7 +3,7 @@
 **Status:** MVP HTTP contract source of truth  
 **Base path:** same-origin `/api`  
 **Format:** JSON, except static pages and PDF download
-**Last reviewed:** 2026-10-28
+**Last reviewed:** 2026-12-27
 
 ## 1. Conventions
 
@@ -87,9 +87,33 @@ Score weights: critical 15, high 8, medium 4, low 2, info 0; score is clamped to
 | `400` | Consent is not `true` |
 | `422` | Invalid request fields, invalid URL, or unsafe/non-public destination |
 | `429` | Per-client hourly scan limit reached |
+| `402` | Report is locked; unlock cookie/code required for downloads |
+| `403` | Ownership proof missing for a deep scan |
 | `502` | Scan could not complete safely; internal exception detail is not returned |
+| `503` | Capacity busy, storage unavailable, or server configuration invalid |
+| `504` | Whole-scan deadline exceeded; no report was saved |
 
 FastAPI request validation errors use its standard 422 JSON validation body. Application errors use `{"detail":"..."}`. Clients should not rely on exact prose for branching.
+
+### `POST /api/scans/async`
+
+Queues the same website scan as `POST /api/scans` (identical consent, rate-limit and capacity rules; a full queue refunds the rate token and returns 503).
+
+**202 response:** `{"job_id": "...", "status": "queued"}`. Poll the job endpoint; on `done`, fetch the report with `GET /api/scans/{report_id}`.
+
+### `GET /api/scan-jobs/{job_id}`
+
+**200 response:** `{"job_id", "status": "queued|running|done|failed", "report_id", "error"}`. Job state is process-local. Unknown jobs return 404. Failed jobs carry a generic user-facing error only.
+
+### `DELETE /api/scans/{scan_id}`
+
+Deletes a report early. When the paid tier is enabled, a valid unlock cookie is required (402 otherwise). Rate-limited to 30 attempts per hour per client.
+
+**204** on success; 404 when the report is unknown, expired, or already deleted.
+
+## GET /metrics
+
+Prometheus-style value-free counters: `evidara_scans_total`, `evidara_scans_failed`, `evidara_code_scans_total`, `evidara_code_scans_failed`, `evidara_jobs_total`, `evidara_unlock_success`, `evidara_unlock_failed`, `evidara_deletions_total`. Scrape only from trusted networks. Every response also carries an `X-Request-ID` header (a well-formed client value is echoed, otherwise one is generated); failure logs include it.
 
 ### `GET /api/scans/{scan_id}`
 
@@ -135,8 +159,13 @@ No report listing, search, pagination, or filtering endpoint exists in MVP.
 | `EVIDARA_MAX_SCANS_PER_HOUR` | `5` | Per-client process-local scan limit |
 | `EVIDARA_TIMEOUT_SECONDS` | `8` | Per-network-operation timeout |
 | `EVIDARA_USER_AGENT` | `Evidara/0.1 (authorized passive checks)` | Scanner identification |
+| `EVIDARA_CODE_SCAN_DEADLINE_SECONDS` | `120` | Repository code-scan child deadline (30-300) |
+| `EVIDARA_ENABLE_DOCS` | `true` local / `false` in Docker | Serve `/docs`, `/redoc`, OpenAPI |
+| `EVIDARA_TRUSTED_PROXIES` | _(unset)_ | Comma-separated proxy IPs/CIDRs; only their `X-Forwarded-For` is honoured for rate limiting |
+| `EVIDARA_VERIFY_SECRET` | _(unset)_ | Enables ownership-verified deep checks (16+ chars if set) |
+| `EVIDARA_UNLOCK_SECRET` | _(unset)_ | Enables paid report lock (16+ chars if set) |
 
-No secret is currently required. Values are read from the process environment; `.env` files are not automatically loaded.
+No secret is required for basic scans. Values are read from the process environment (no automatic `.env` loading) and validated at startup/readiness in `evidara/config.py`; invalid values fail fast.
 
 ## 7. Privacy and failure behavior
 
@@ -153,7 +182,7 @@ There is no version prefix beyond `/api` in MVP. Preserve existing response fiel
 
 ## Release additions (2026-10-30)
 
-Consent requires an actual JSON boolean `true`; string and numeric coercion are rejected with 422. Report responses include derived ISO-8601 UTC `expires_at` (90 days after creation). Expired and nonexistent reports return the same 404 for reads and exports. `GET /api/scans/{scan_id}/export.pdf` downloads an English PDF with `application/pdf` and an attachment filename. No report data is sent to a PDF provider. JSON and PDF downloads can outlive link expiry.
+Consent requires an actual JSON boolean `true`; string and numeric coercion are rejected with 422. Report responses include derived ISO-8601 UTC `expires_at` (90 days after creation). Expired and nonexistent reports return the same 404 for reads and exports. Reports can also be deleted early with `DELETE /api/scans/{id}` (see above). `GET /api/scans/{scan_id}/export.pdf` downloads an English PDF with `application/pdf` and an attachment filename. No report data is sent to a PDF provider. JSON and PDF downloads can outlive link expiry.
 
 All scan API responses carry `Cache-Control: no-store` and `Referrer-Policy: no-referrer`. A 429 scan limit response includes `Retry-After: 3600`. The process-local limiter prunes old clients, serializes updates, and caps active client buckets at 10,000 (503 when capacity is exhausted).
 
@@ -161,7 +190,7 @@ Findings distinguish resolver failures (`dns_lookup_incomplete`, informational) 
 
 ## Failure handling audit (2026-10-31)
 
-Report creation, retrieval, and both exports translate SQLite/filesystem unavailability into generic JSON 503 responses. Error responses retain report privacy headers. Malformed URL parser messages do not echo submitted port text. JSON attachment filenames use the canonical stored UUID.
+Report creation, async job creation, retrieval, deletion, and both exports translate SQLite/filesystem unavailability into generic JSON 503 responses. Error responses retain report privacy headers. Malformed URL parser messages do not echo submitted port text. JSON attachment filenames use the canonical stored UUID.
 
 At most two scans execute concurrently in a process. Excess submissions return 503 with `Retry-After: 5` before outbound work; attempts still consume the per-client allowance. This cap is not shared across instances. HTTP transport failures produce informational partial findings and do not reduce the score as a confirmed website defect.
 
@@ -179,7 +208,27 @@ Body as for `/api/scans`. Returns DNS and file ownership-proof instructions with
 
 ## POST /api/code-scans
 
-Body `{"repo_url": "https://github.com/owner/repo", "consent": true}`. Returns a report in the same shape as `/api/scans` with `Cache-Control: no-store`; `domain` is `github.com/owner/repo` and `url` is canonicalized to `https://github.com/owner/repo`. Clones the public GitHub repository temporarily and sends pinned package names/versions to `https://api.osv.dev/v1/querybatch` for advisory lookup. Private or oversized repositories return 422.
+Body `{"repo_url": "https://github.com/owner/repo", "consent": true}`. Returns a report in the same shape as `/api/scans` with `Cache-Control: no-store`; `domain` is `github.com/owner/repo` and `url` is canonicalized to `https://github.com/owner/repo`. Clones the public GitHub repository temporarily and sends pinned package names/versions to `https://api.osv.dev/v1/querybatch` for advisory lookup. Private or oversized repositories return 422. Large scans can take over a minute; prefer the async variant below.
+
+### `POST /api/scans/{scan_id}/fix-pack`
+
+For GitHub code-scan reports only. Re-clones the public repo into a temporary directory, applies templated auto-fixes to the copy (never the original), re-scans to verify, and returns `{"patch", "applied[]", "verified", "score_before", "score_after", "remaining_auto", "truncated"}`. The patch is a unified diff for `git apply`. Gated by the same unlock rules as exports (402 when the paid tier is on and locked), rate-limited to 10/hour per client, and counted in `evidara_fixpacks_total`. Website reports return 422.
+
+### `POST /api/scans/{scan_id}/fix-pack/pr`
+
+Requires the Evidara GitHub App (`EVIDARA_GITHUB_APP_ID` + `EVIDARA_GITHUB_APP_PRIVATE_KEY`) installed on the repository; returns 503 when unconfigured. Body `{"installation_id": "12345", "consent": true}`. Generates the verified fix pack, commits each changed file to a new `evidara/fixes-*` branch, and opens a pull request — never pushes to the default branch. Returns `{"pr_url", "branch", "files_changed", "score_before", "score_after"}`.
+
+### Recurring monitors
+
+`POST /api/monitors` (`{"target", "kind"?: "code"|"website", "consent": true, "webhook_url"?}`) — consent-based recurring scans with a one-time manage token. `GET`/`DELETE /api/monitors/{id}?token=` read or deactivate. Score-drop webhooks fire on score regression (public https URLs only).
+
+### `POST /api/code-scans/async`
+
+Queues the same repository scan (identical consent, rate-limit and capacity rules). **202 response:** `{"job_id": "...", "status": "queued"}`. Poll `GET /api/scan-jobs/{job_id}`; on `done`, fetch the report with `GET /api/scans/{report_id}`.
+
+## Report language (`lang`)
+
+Scan requests accept an optional `"lang": "en" | "hi" | "mr"` (default `en`), and report reads/exports accept `?lang=hi|mr`. For Hindi/Marathi, finding titles, explanations and fixes — plus the analyst `fix_first` titles — are returned translated, with evidence details (file lists, counts, package and cipher names) preserved. Reports are stored in English; translation happens on read, so the same report link works in all three languages. Locked findings stay locked in every language.
 
 ## Report `analysis` field
 
@@ -187,4 +236,6 @@ All report responses add `analysis`: `risk_level`, `headline_en/hi`, `summary_en
 
 ## Paid tier
 
-When `EVIDARA_UNLOCK_SECRET` is set, report responses include `locked`, and locked ones also `locked_count`, `free_issue_count` and per-finding `locked`. `GET /api/scans/{id}?unlock=CODE` returns the full report for a valid code (`unlock_invalid: true` on a wrong one). `export.json` and `export.pdf` accept `?unlock=CODE` and return 402 otherwise.
+When `EVIDARA_UNLOCK_SECRET` is set, report responses include `locked`, and locked ones also `locked_count`, `free_issue_count` and per-finding `locked`. Preferred unlock flow: `POST /api/scans/{id}/unlock` with `{"code": "..."}` exchanges the code for an HttpOnly, report-scoped cookie (subsequent reads/downloads need no secret in the URL; wrong codes return 402 and are rate-limited). `GET /api/scans/{id}?unlock=CODE` remains supported for compatibility and also returns the full report for a valid code (`unlock_invalid: true` on a wrong one). `export.json` and `export.pdf` accept the cookie or `?unlock=CODE` and return 402 otherwise.
+
+All report responses also carry a server-computed top-level `partial` boolean (true when any selected check could not complete) plus `analysis.coverage.partial` with the same value, so clients need not duplicate the incomplete-check list.

@@ -55,14 +55,14 @@ Consent is a self-attestation, not verified ownership. Only assess sites you own
 | --- | --- | --- |
 | Website security | Selected headers, cookie attributes, HTTP redirects and public page hints | **Implemented**; selected response only |
 | TLS certificates | Trusted certificate verification, expiry observation, TLS 1.0/1.1 handshake probes | **Implemented**; one-off checks, no expiry monitoring |
-| Email safeguards | SPF, DMARC, MX, common DKIM selector lookups | **Partial**; basic policy analysis, not complete RFC validation |
-| DNS and domain hygiene | Public A/AAAA validation, DNSKEY observation, security.txt availability | **Partial**; no cryptographic DNSSEC validation or domain-expiry check |
+| Email safeguards | SPF, DMARC, MX, common DKIM selector lookups, CAA, MTA-STS and TLS-RPT presence | **Partial**; basic policy analysis, not complete RFC validation |
+| DNS and domain hygiene | Public A/AAAA validation, DNSKEY observation, security.txt presence and RFC 9116 contents (Contact/Expires) | **Partial**; no cryptographic DNSSEC validation or domain-expiry check |
 | Scoring | Deterministic severity deductions and A/B/C/D/F grades | **Implemented**; prioritization, not certification |
 | Reports | English explanations, confidence, fixes, suggested contact, filtering, JSON/PDF and print | **Implemented**; bearer links expire after 90 days |
 | CLI | Consent-first JSON output without database persistence | **Implemented** |
 | DPDP readiness | Educational guidance/checklist | **Planned; not implemented**; legal review required |
 | Monitoring and alerts | Scheduled checks, change detection, email/WhatsApp | **Planned; not started in code** |
-| Languages | Rule-based English and Hindi priority summary; Marathi explanations | **Partial**; Hindi summary implemented (needs native-speaker review), Marathi planned |
+| Languages | English, Hindi and Marathi UI, summaries and finding texts (`?lang=hi|mr`, translated on read) | **Partial**; implemented with evidence details preserved (needs native-speaker review) |
 | Commercial workflows | Billing, reseller tools, optional hardening services | **Planned; not implemented or offered by this repository** |
 
 See [project status](PROJECT_STATUS.md) for launch gates and [release plan](docs/RELEASE_PLAN.md) for the founder-plan crosswalk.
@@ -74,8 +74,8 @@ See [project status](PROJECT_STATUS.md) for launch gates and [release plan](docs
 | HTTPS and headers | Redirect chain; HSTS presence/max-age; CSP presence; X-Frame-Options or CSP frame-ancestors; X-Content-Type-Options/nosniff; Referrer-Policy and Permissions-Policy presence |
 | Cookies | Observable Set-Cookie attributes: Secure, HttpOnly, SameSite |
 | TLS | Certificate verification and expiry; whether a legacy-protocol handshake succeeds |
-| Email | SPF presence/multiplicity/+all, basic DMARC tags and enforcement mode, MX, nine common DKIM selectors |
-| DNS and page hints | DNSKEY presence, selected insecure HTML resource references, WordPress hints, server/framework disclosure, HEAD request to /.well-known/security.txt |
+| Email | SPF presence/multiplicity/+all, basic DMARC tags and enforcement mode, MX, nine common DKIM selectors, CAA presence, MTA-STS/TLS-RPT presence when MX exists |
+| DNS and page hints | DNSKEY presence, selected insecure HTML resource references, WordPress hints, server/framework disclosure, bounded GET of /.well-known/security.txt with Contact/Expires validation |
 
 A missing header is not proof of exploitation. Resolver and connection failures can produce incomplete results. A DKIM selector miss does not establish DKIM absence. Read the [methodology and false-positive limits](docs/SCANNER_METHODOLOGY.md).
 
@@ -111,7 +111,7 @@ For container development:
 docker compose up --build
 ```
 
-Compose retains data in the named `evidara-data` volume. **`docker compose down --volumes` deletes that data.** For a distributable image, use `docker build -t evidara .`; for a wheel, use `python -m pip wheel --no-deps . --wheel-dir dist`. An image or wheel build is not a production deployment. Managed-proxy CA setup and deployment prerequisites are in the [operations runbook](docs/OPERATIONS.md).
+The image includes `git` (required for code scans); build with `--build-arg INSTALL_BROWSER=1` to also install Playwright/Chromium for deep browser checks. Compose retains data in the named `evidara-data` volume. **`docker compose down --volumes` deletes that data.** For a distributable image, use `docker build -t evidara .`; for a wheel, use `python -m pip wheel --no-deps . --wheel-dir dist`. An image or wheel build is not a production deployment. Managed-proxy CA setup and deployment prerequisites are in the [operations runbook](docs/OPERATIONS.md).
 
 ### Configuration
 
@@ -123,6 +123,11 @@ All variables are optional for local use. The application **does not load .env f
 | `EVIDARA_MAX_SCANS_PER_HOUR` | `5` | Per-client rolling-hour limit, in process memory |
 | `EVIDARA_TIMEOUT_SECONDS` | `8` | Individual network-operation timeout, separate from the parent-enforced whole-scan deadline |
 | `EVIDARA_USER_AGENT` | `Evidara/0.1 (authorized passive checks)` | Outbound HTTP scanner identification |
+| `EVIDARA_CODE_SCAN_DEADLINE_SECONDS` | `120` | Repository code-scan deadline (30–300) |
+| `EVIDARA_ENABLE_DOCS` | `true` locally, `0` in Docker | Serve `/docs`, `/redoc`, OpenAPI |
+| `EVIDARA_TRUSTED_PROXIES` | _(unset)_ | IPs/CIDRs of trusted reverse proxies; only their `X-Forwarded-For` is honoured for rate limiting |
+
+All values are validated at startup and on `/api/ready`; invalid values (including a too-short verify/unlock secret) fail fast instead of silently disabling features.
 
 The service allows two simultaneous scans per process. Limits reset on restart and do not coordinate across replicas. [Configuration details](docs/CONFIGURATION.md).
 
@@ -163,6 +168,10 @@ Current stack: Python, FastAPI/Pydantic, Uvicorn, HTTPX/httpcore, dnspython, SQL
 | `GET /api/scans/{scan_id}` | Unexpired bearer report |
 | `GET /api/scans/{scan_id}/export.json` | JSON download |
 | `GET /api/scans/{scan_id}/export.pdf` | Locally generated English PDF |
+| `POST /api/scans/async` | Queue a website scan (202 + job id); poll the job endpoint |
+| `GET /api/scan-jobs/{job_id}` | Async job status and resulting report id |
+| `DELETE /api/scans/{scan_id}` | Delete a report early (unlock cookie required when the paid tier is on) |
+| `GET /metrics` | Value-free Prometheus counters for operators (trusted networks only) |
 
 [Full API contract](API.md); development OpenAPI UI is at `/docs` when running.
 
@@ -182,7 +191,7 @@ assets/          Preserved earlier brand asset
 ## Security, privacy and limits
 
 - **Permission first:** explicit consent is required before scanning. No login attempts, exploit payloads, brute force, broad crawling, or private-page access.
-- **Destination safety:** reject IP literals, URL credentials/query strings, unsupported ports/schemes and non-public addresses. Validate A/AAAA results; pin HTTP/TLS connections to validated public IPs. Revalidate redirects, refuse cross-domain redirects and HTTPS downgrades. Infrastructure egress isolation remains a launch gate.
+- **Destination safety:** reject IP literals, URL credentials/query strings, unsupported ports/schemes and non-public addresses. Validate A/AAAA results; pin HTTP/TLS connections to validated public IPs. Revalidate redirects, refuse cross-domain redirects (the common `www.` ↔ apex canonical pair is allowed and re-pinned) and HTTPS downgrades; redirect query strings are stripped rather than failing the scan. Infrastructure egress isolation remains a launch gate.
 - **Bounded work:** a response-size cap, per-operation timeouts, transfer checks, address-retry budgets and per-process rate/capacity limits. The parent process now additionally enforces a whole-scan deadline; fleet-wide abuse protection remains external.
 - **Minimal persistence:** store report metadata, consent time/disclosure version, findings and scores. Do not store passwords, target bodies, cookies, raw headers or request IPs. No third-party AI processing.
 - **Private by link secrecy:** anyone holding a report UUID can read/export it for 90 days. Reports then expire and are purged. No authenticated account or early revocation exists. Downloaded files and operator backups do not automatically expire.
@@ -225,11 +234,11 @@ Deep checks (`.env`, `.git`, source maps, CORS) run only when the owner proves c
 
 ## Code scan and browser checks
 
-`POST /api/code-scans` clones a public GitHub repo temporarily (shallow, size-capped) and checks for committed `.env` files, likely secrets, risky code patterns (SQL built by joining text, `eval`, unsafe HTML insertion, disabled TLS checks, debug mode, wildcard CORS) and known vulnerable npm/PyPI packages through the OSV database. Findings cite file and line, never the matched value. It cannot find access-control or business-logic flaws. Ownership-verified deep scans also load the page once in a Playwright browser (read-only: no clicks, forms or logins) to list endpoints and report repeated-request loops, server errors, slow calls, console errors and sensitive-looking fields returned to an anonymous visitor. Install with `pip install playwright && playwright install chromium`; without it the report says the browser checks did not run. Run the scanner on a host with egress isolation.
+`POST /api/code-scans` clones a public GitHub repo temporarily (shallow, size-capped) and checks for committed `.env` files, likely secrets, risky code patterns (SQL built by joining text, `eval`, unsafe HTML insertion, disabled TLS checks, debug mode, wildcard CORS) and known vulnerable npm, PyPI, RubyGems, crates.io, Go and Maven packages through the OSV database. Findings cite file and line, never the matched value. It cannot find access-control or business-logic flaws. Ownership-verified deep scans also load the page once in a Playwright browser (read-only: no clicks, forms or logins) to list endpoints and report repeated-request loops, server errors, slow calls, console errors and sensitive-looking fields returned to an anonymous visitor. Install with `pip install -e '.[browser]' && playwright install chromium` (or build Docker with `INSTALL_BROWSER=1`); without it the report says the browser checks did not run. Browser collection pins the target host in Chromium and re-validates other hosts per request, but run the scanner on a host with egress isolation for defense in depth.
 
 ## Priority summary
 
-Every report includes an `analysis` block (computed on read, not stored): risk level, an English and Hindi summary, the top five fixes ranked by severity, confidence and urgency, who to contact, and what could not be checked. It is rule-based; no AI model or API is used. The Hindi text should be reviewed by a native speaker before customer use.
+Every report includes an `analysis` block (computed on read, not stored): risk level, an English, Hindi and Marathi summary, the top five fixes ranked by severity, confidence and urgency, who to contact, and what could not be checked. It is rule-based; no AI model or API is used. The Hindi and Marathi texts should be reviewed by native speakers before customer use.
 
 ## Free and paid report view
 
@@ -237,5 +246,5 @@ Set `EVIDARA_UNLOCK_SECRET` (16+ characters) to turn on the paid tier. Without i
 
 - **Free view:** score, grade, priority summary, the top 3 issues in full, and all informational context. Other findings show only a title and severity. JSON and PDF downloads are refused (HTTP 402).
 - **Paid view:** after you receive payment (UPI, transfer or invoice), run `python -m evidara.unlock REPORT_ID` and send the customer the code. They enter it on the report page, which then shows everything and enables downloads.
-- The code is derived from the report ID and your secret, so nothing extra is stored. Changing the secret invalidates all issued codes. Wrong guesses are limited to 30 per hour per client.
+- The code is derived from the report ID and your secret, so nothing extra is stored. Changing the secret invalidates all issued codes. Wrong guesses are limited to 30 per hour per client. Entering a code posts it to `POST /api/scans/{id}/unlock`, which sets an HttpOnly report-scoped cookie — the code no longer needs to travel in download URLs.
 - The customer sends you the report ID by email so you can issue the code. Treat it as confidential. Anyone with a report's code can unlock that report.

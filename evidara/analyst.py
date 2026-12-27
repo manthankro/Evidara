@@ -15,17 +15,18 @@ EFFORT = {
     "request_loop": "Needs a developer (review the code)", "anonymous_sensitive_data": "Needs a developer (review the code)",
 }
 INCOMPLETE = {"dns_lookup_incomplete", "http_reachable", "redirect_limit", "http_status", "tls",
-              "secret_check_incomplete", "browser_check_unavailable", "dependency_check_incomplete"}
+              "secret_check_incomplete", "browser_check_unavailable", "dependency_check_incomplete",
+              "deep_check_incomplete"}
 LIMITS = [
     "This is a point-in-time check of selected signals, not a full penetration test.",
     "Access-control and business-logic flaws (for example one user reading another's data) need manual testing.",
     "A clean result does not prove a site or app is secure.",
 ]
 LEVEL_TEXT = {
-    "critical": ("Critical issues need action now", "गंभीर समस्याओं पर तुरंत कार्रवाई करें"),
-    "high": ("Important issues should be fixed soon", "महत्वपूर्ण समस्याओं को जल्द ठीक करें"),
-    "medium": ("Some improvements are recommended", "कुछ सुधार सुझाए जाते हैं"),
-    "low": ("No significant issues were observed in these checks", "इन जाँचों में कोई बड़ी समस्या नहीं दिखी"),
+    "critical": ("Critical issues need action now", "गंभीर समस्याओं पर तुरंत कार्रवाई करें", "गंभीर समस्यांवर त्वरित कारवाई करा"),
+    "high": ("Important issues should be fixed soon", "महत्वपूर्ण समस्याओं को जल्द ठीक करें", "महत्त्वाच्या समस्या लवकर सोडवा"),
+    "medium": ("Some improvements are recommended", "कुछ सुधार सुझाए जाते हैं", "काही सुधारणांची शिफारस केली जाते"),
+    "low": ("No significant issues were observed in these checks", "इन जाँचों में कोई बड़ी समस्या नहीं दिखी", "या तपासण्यांमध्ये कोणतीही मोठी समस्या दिसली नाही"),
 }
 
 
@@ -48,7 +49,8 @@ def analyze(findings: list[dict], score: int, grade: str) -> dict:
     level = next((name for name in ("critical", "high", "medium") if counts[name]), "low")
     urgent = counts["critical"] + counts["high"]
 
-    notes = [f["title"] for f in findings if f["check_id"] in INCOMPLETE]
+    # Deduplicate coverage notes (e.g. repeated DNS failures) preserving order.
+    notes = list(dict.fromkeys(f["title"] for f in findings if f["check_id"] in INCOMPLETE))
     failed = bool(notes)
     if not any(f["check_id"] == "ownership_verified" for f in findings) and not any(
             f["check_id"] == "code_scan_scope" for f in findings):
@@ -57,25 +59,33 @@ def analyze(findings: list[dict], score: int, grade: str) -> dict:
 
     en = [f"Score {score}/100 (grade {grade}) from the checks that ran."]
     hi = [f"जो जाँचें चलीं उनके आधार पर स्कोर {score}/100 (ग्रेड {grade}) है।"]
+    mr = [f"चाललेल्या तपासण्यांवर आधारित स्कोअर {score}/100 (ग्रेड {grade}) आहे."]
     if issues:
         en.append(f"{len(issues)} issue(s) found: {counts['critical']} critical, {counts['high']} high, "
                   f"{counts['medium']} medium, {counts['low']} low.")
         hi.append(f"{len(issues)} समस्याएँ मिलीं: {counts['critical']} गंभीर, {counts['high']} उच्च, "
                   f"{counts['medium']} मध्यम, {counts['low']} कम।")
+        mr.append(f"{len(issues)} समस्या आढळल्या: {counts['critical']} गंभीर, {counts['high']} महत्त्वाच्या, "
+                  f"{counts['medium']} मध्यम, {counts['low']} कमी.")
         if urgent:
             en.append("Fix the critical and high items first; they are listed below in priority order.")
             hi.append("पहले गंभीर और उच्च समस्याएँ ठीक करें; वे नीचे प्राथमिकता क्रम में दी गई हैं।")
+            mr.append("गंभीर व महत्त्वाच्या समस्या प्रथम सोडवा; त्या खाली सूचीबद्ध आहेत.")
     else:
         en.append("No issues were found by these checks.")
         hi.append("इन जाँचों में कोई समस्या नहीं मिली।")
+        mr.append("या तपासण्यांमध्ये कोणतीही समस्या आढळली नाही.")
     if failed:
         en.append("Some checks could not run. Do not treat them as passed.")
         hi.append("कुछ जाँचें पूरी नहीं हो सकीं। उन्हें सुरक्षित न मानें।")
+        mr.append("काही तपासण्या पूर्ण होऊ शकल्या नाहीत. त्या उत्तीर्ण मानू नका.")
     elif not complete:
         en.append("Deep checks were not run. Verify domain ownership to include them.")
         hi.append("गहरी जाँचें नहीं चलीं। इन्हें शामिल करने के लिए डोमेन स्वामित्व सत्यापित करें।")
+        mr.append("सखोल तपासण्या झाल्या नाहीत. त्या समाविष्ट करण्यासाठी डोमेन मालकी पडताळा.")
     en.append("This does not prove the site or app is fully secure.")
     hi.append("इसका अर्थ यह नहीं कि साइट या ऐप पूरी तरह सुरक्षित है।")
+    mr.append("याचा अर्थ तुमची साइट किंवा ॲप पूर्णपणे सुरक्षित आहे असा होत नाही.")
 
     fix_first = [{
         "rank": rank, "check_id": f["check_id"], "title": f["title"], "severity": f["severity"],
@@ -85,8 +95,8 @@ def analyze(findings: list[dict], score: int, grade: str) -> dict:
     owners: dict[str, int] = {}
     for f in issues:
         owners[f["owner"]] = owners.get(f["owner"], 0) + 1
-    headline_en, headline_hi = LEVEL_TEXT[level]
-    return {"risk_level": level, "headline_en": headline_en, "headline_hi": headline_hi,
-            "summary_en": en, "summary_hi": hi, "fix_first": fix_first,
+    headline_en, headline_hi, headline_mr = LEVEL_TEXT[level]
+    return {"risk_level": level, "headline_en": headline_en, "headline_hi": headline_hi, "headline_mr": headline_mr,
+            "summary_en": en, "summary_hi": hi, "summary_mr": mr, "fix_first": fix_first,
             "by_owner": dict(sorted(owners.items(), key=lambda item: -item[1])),
-            "coverage": {"complete": complete, "notes": notes}, "limits": LIMITS}
+            "coverage": {"complete": complete, "partial": failed, "notes": notes}, "limits": LIMITS}

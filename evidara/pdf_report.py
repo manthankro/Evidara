@@ -1,5 +1,6 @@
 """Local PDF rendering; no remote resources or third-party report processing."""
 
+import os
 from io import BytesIO
 from xml.sax.saxutils import escape
 
@@ -9,18 +10,24 @@ from reportlab.lib.units import inch
 from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer
 
 
+def _brand() -> str:
+    """Agency white-label: EVIDARA_BRAND_NAME overrides the PDF brand."""
+    return os.getenv("EVIDARA_BRAND_NAME", "Evidara").strip() or "Evidara"
+
+
 def render_pdf(report: dict) -> bytes:
+    brand = _brand()
     output = BytesIO()
     styles = getSampleStyleSheet()
-    document = SimpleDocTemplate(output, title="Evidara website snapshot",
-                                 author="Evidara", leftMargin=42, rightMargin=42)
+    document = SimpleDocTemplate(output, title=f"{brand} security snapshot",
+                                 author=brand, leftMargin=42, rightMargin=42)
     story = []
 
     def text(value, style="BodyText"):
         story.append(Paragraph(escape(str(value)), styles[style]))
         story.append(Spacer(1, 8))
 
-    text("Evidara | Website snapshot", "Title")
+    text(f"{brand} | Security snapshot", "Title")
     text(report["domain"], "Heading1")
     text(f"Observed findings score: {report['score']}/100 | Grade {report['grade']}")
     text(f"Scanned: {report['created_at']} | Link expires: {report['expires_at']}")
@@ -49,7 +56,7 @@ def render_pdf(report: dict) -> bytes:
     def footer(canvas, doc):
         canvas.setFillColor(colors.HexColor("#0b2a4a"))
         canvas.setFont("Helvetica", 9)
-        canvas.drawString(42, 0.4 * inch, f"Evidara | Private snapshot | Page {doc.page}")
+        canvas.drawString(42, 0.4 * inch, f"{brand} | Private snapshot | Page {doc.page}")
 
     document.build(story, onFirstPage=footer, onLaterPages=footer)
     return output.getvalue()

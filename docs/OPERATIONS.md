@@ -13,7 +13,7 @@ The build context excludes local `.env` files, database directory, virtual envir
 ## Health and monitoring
 
 - `/api/health` is process liveness. A 200 does not prove the database works.
-- `/api/ready` reads the required SQLite tables; a storage failure gives 503. Use it for load-balancer readiness. It does not test writes, free disk, outbound HTTP/TLS/DNS, backup freshness, or alert delivery.
+- `/api/ready` reads the required SQLite tables; a storage failure gives 503. Use it for load-balancer readiness. It does not test writes, free disk, outbound HTTP/TLS/DNS, backup freshness, or alert delivery. `GET /metrics` exposes value-free counters (scans, failures, jobs, unlocks, deletions) for internal scraping — never expose it publicly. Every response carries `X-Request-ID`, which also appears in failure logs.
 - Monitor filesystem capacity, read-only/permission errors, 5xx rates, worker occupancy and scan duration, restarts, and the safe scheduled-cleanup error message. Do not persist request bodies, report IDs, target URLs, or page contents in monitoring.
 - Suggested initial alert rule: repeated readiness failure across multiple consecutive checks rather than a single transient failure. Assign an operator and test notification delivery before launch. No alert receiver or schedule is configured by this repository.
 - Test outbound connectivity only against expressly authorized fixtures. Package registry access does not prove that the pinned scanner transport works in the deployment.
@@ -23,7 +23,7 @@ The build context excludes local `.env` files, database directory, virtual envir
 
 Live report expiry is fixed at 90 days. Choose encrypted backup storage, backup frequency, backup retention, access controls, recovery point objective (RPO), and recovery time objective (RTO) before a pilot. Backups contain bearer IDs and findings; downloaded/exported copies and historical backups do not expire automatically with a live link.
 
-Use SQLite's online `Connection.backup()` API to create a consistent snapshot of an active database. Do not copy an open SQLite file with filesystem copy commands. Run the following from the activated development environment as an authorized operator. Provide `EVIDARA_DATA_DIR` and a new `EVIDARA_BACKUP_FILE` outside the checkout in an access-controlled backup directory. The destination must not exist.
+Use `python -m evidara backup --output <path>` (SQLite's online `Connection.backup()` API) to create a consistent snapshot of an active database; it refuses to overwrite an existing destination. Do not copy an open SQLite file with filesystem copy commands. Run the following from the activated development environment as an authorized operator. Provide `EVIDARA_DATA_DIR` and a new `EVIDARA_BACKUP_FILE` outside the checkout in an access-controlled backup directory. The destination must not exist.
 
 ```python
 import os

@@ -1,7 +1,7 @@
 # Evidara Architecture
 
 **Status:** MVP architecture source of truth  
-**Last reviewed:** 2026-10-28
+**Last reviewed:** 2026-12-27
 
 ## Goals and constraints
 
@@ -24,11 +24,11 @@
 | Packaging/deploy | pip project, Docker, Docker Compose | Existing local and containerized run paths |
 | CI | GitHub Actions | Existing pull request/main lint and test workflow |
 
-Do not add AI, message queues, cache, frontend framework, ORM, cloud provider, or managed third-party integration in the MVP.
+Do not add AI, message queues, cache, frontend framework, ORM, or cloud provider in the MVP. The only outbound third-party calls are `git clone` from `github.com` (code scans) and batch package lookups to `api.osv.dev`.
 
 ## Runtime architecture
 
-One FastAPI process serves static assets, JSON endpoints, scan orchestration, and persistence. A scan is synchronous in the request lifecycle and stores the completed report in SQLite.
+One FastAPI process serves static assets, JSON endpoints, scan orchestration, and persistence. Website scans can run synchronously or as queued async jobs (`POST /api/scans/async` + polling); code scans are synchronous. Completed reports are stored in SQLite.
 
 ```text
 Browser (HTML/CSS/JS)
@@ -48,9 +48,18 @@ Browser (HTML/CSS/JS)
 .
 ├── evidara/
 │   ├── main.py          # app lifecycle, routes, request validation, rate limit
+│   ├── config.py        # fail-fast environment validation, trusted-proxy identity
 │   ├── checks.py        # target validation and passive HTTP/TLS/DNS checks
+│   ├── execution.py     # disposable scan subprocesses (site + code), process-group kill
+│   ├── code_scan.py     # public GitHub repo clone + static rules + OSV dependencies
+│   ├── deep_checks.py   # ownership proof and verified-only deep checks
+│   ├── browser_scan.py  # optional Playwright observation for verified sites
+│   ├── analyst.py       # deterministic priority ranking and EN/HI summaries
+│   ├── paywall.py       # free/paid report locking and unlock-code derivation
+│   ├── secret_patterns.py # high-confidence secret-format patterns (values never stored)
+│   ├── body_limit.py    # pre-parse mutation body cap
 │   ├── scoring.py       # deterministic severity deductions and grade
-│   ├── storage.py       # SQLite initialization and report persistence
+│   ├── storage.py       # SQLite (WAL) initialization, migrations, persistence
 │   └── static/          # landing/report HTML, CSS, and JavaScript
 ├── tests/               # scanner safety and API behavior tests
 ├── docs/                # founder, go-to-market, source-plan and privacy materials
@@ -100,14 +109,15 @@ Keep modules at the existing scale. Introduce a separate service or data access 
 
 ## External services and AI
 
-- No third-party SaaS integration is required.
-- Outbound requests are made to the user-authorized public host and DNS resolver for the specified checks.
+- Website scans contact only the user-authorized public host and DNS resolver.
+- Code scans additionally clone `https://github.com/<owner>/<repo>.git` (shallow, disk-quota'd) and send package names/versions to `https://api.osv.dev/v1/querybatch`. No repository contents leave the scanner.
+- Deep browser checks load the verified site in Playwright/Chromium when installed (`.[browser]` extra); absent browsers degrade to an explicit unavailable finding.
 - No AI processing is used or needed. Do not send target information or findings to an AI provider.
 - Production hosting, DNS resolver, secret manager, and monitoring provider are unselected decisions. Choose them only when deployment scope and data-location requirements are known.
 
 ## Configuration
 
-Use environment variables for data directory, request timeout, scan rate limit, and scanner user agent. Defaults are for development only. Do not load secrets from committed files. See existing [configuration reference](docs/CONFIGURATION.md); update it if configuration changes.
+Use environment variables for data directory, timeouts/deadlines, scan rate limit, scanner user agent, trusted proxies, docs exposure, and optional feature secrets. Defaults are for development only. Do not load secrets from committed files. `evidara/config.py` validates all values at startup and on `GET /api/ready`; invalid values fail fast. See [configuration reference](docs/CONFIGURATION.md); update it if configuration changes.
 
 | Variable | Current purpose | Default |
 | --- | --- | --- |
@@ -202,6 +212,35 @@ For HTTP and TLS connections to a submitted website, resolve A and AAAA records 
 - Server-provided finding strings are escaped before markup interpolation. Keep untrusted report fields escaped or render them as text.
 - Current report-link failure handling is minimal; a missing/invalid hash may leave the report area blank. A stable not-found state is a product requirement and future implementation task.
 
+### Scan execution — `evidara/execution.py`, `evidara/body_limit.py`, `evidara/config.py`
+
+- One disposable, environment-scrubbed subprocess per website or code scan with a parent-enforced deadline and process-group kill; operator secrets are not inherited by children.
+- The child receives an internal budget a few seconds below the parent deadline so optional stages degrade to partial findings instead of losing the report.
+- `BodyLimit` middleware enforces actual mutation bytes (8 KiB) before JSON parsing, including streamed/false-declared bodies.
+- `config.py` is the single validation point for all environment variables (ranges, secret lengths, trusted-proxy networks); startup and readiness fail fast on invalid configuration.
+
+### Code scan — `evidara/code_scan.py`, `evidara/secret_patterns.py`
+
+- Parses only `https://github.com/<owner>/<repo>` URLs; shallow clone with hooks/symlinks/submodules disabled, scrubbed git environment, and a live disk-quota poll that kills the clone process group when exceeded.
+- Scans code files for secrets and risky patterns, any small text/config file for known secret formats, and pinned npm/PyPI dependencies (package-lock.json, requirements.txt, Pipfile.lock) via OSV in validated batches; truncation or mismatched OSV results become explicit incomplete findings.
+
+### Deep checks and browser observation — `evidara/deep_checks.py`, `evidara/browser_scan.py`
+
+- Runs only after DNS-TXT or well-known-file ownership proof (HMAC token derived from `EVIDARA_VERIFY_SECRET`).
+- Bounded same-host fetches for exposed `.env`/`.git`/source maps and a CORS reflection probe; contents are never stored.
+- Optional Playwright pass (read-only) lists same-registrable-domain API calls and reports loops, 5xx, slow calls, console errors, and sensitive-looking anonymous fields. The target host is pinned in Chromium via host-resolver rules and other hosts are re-validated per request; response bodies are copied only when a capped content-length is declared. Deployment egress isolation is still required.
+
+### Async jobs, metrics and report lifecycle — `evidara/main.py`, `evidara/storage.py`
+
+- `POST /api/scans/async` queues website scans on a 2-thread in-process executor with the same subprocess isolation, deadlines, rate limiting and scan-slot capacity as the sync endpoint; clients poll `GET /api/scan-jobs/{id}` and then fetch the report normally. Job state is process-local, like the limiter and capacity slots — multi-instance deployments need a shared queue/store (known MVP ceiling).
+- Every response carries `X-Request-ID` (a well-formed client value is echoed); failure logs include it. `GET /metrics` exposes value-free counters for internal scraping.
+- `DELETE /api/scans/{id}` deletes a report early (unlock cookie required when the paid tier is enabled). `python -m evidara backup --output <path>` writes consistent snapshots via SQLite's online backup API and refuses to overwrite.
+
+### Analyst and paywall — `evidara/analyst.py`, `evidara/paywall.py`
+
+- Deterministic ranking of findings into a priority summary (English/Hindi), including a server-computed `coverage.partial` flag shared by API and UI.
+- Optional paid tier: locked reports expose score, summary, top-3 issues, and informational findings; unlock codes are HMAC-derived from `EVIDARA_UNLOCK_SECRET`, exchanged via `POST /api/scans/{id}/unlock` for an HttpOnly report-scoped cookie (legacy `?unlock=` links still work and are exchanged automatically by the UI).
+
 ## Trust boundaries and data handling
 
 | Boundary | Input or capability | Required handling |
@@ -213,7 +252,7 @@ For HTTP and TLS connections to a submitted website, resolve A and AAAA records 
 | Report UUID → caller | Bearer capability | Keep high entropy, avoid logging and third-party disclosure, communicate that sharing grants access |
 | Operator → runtime/database | Deployment and persisted report data | Least-privilege access, protected storage, backups and retention policy before real customer use |
 
-No secrets are required by the current app. If future integrations add credentials, they must be introduced via a secret store/environment injection at deployment, never in Git, browser code, container layers, or diagnostic output.
+Two optional operator secrets exist (never required for basic scans): `EVIDARA_VERIFY_SECRET` enables ownership-verified deep checks and `EVIDARA_UNLOCK_SECRET` enables the paid report lock. If set they must be 16+ characters (startup validation enforces this). Inject via deployment environment/secret store, never Git, browser code, container layers, or diagnostic output. Scanner child processes receive a scrubbed environment without these secrets.
 
 ## Scan lifecycle and partial results
 
@@ -243,12 +282,12 @@ If target checks fail in a way the scanner can represent, it may return a report
 
 ## Configuration and startup behavior
 
-Current environment variables are documented in `docs/CONFIGURATION.md`. They are read from the process environment; there is no automatic `.env` loader. The application currently converts timeout, scan-limit, and user-agent values at use time rather than validating all values in one startup settings object.
+Current environment variables are documented in `docs/CONFIGURATION.md`. They are read from the process environment; there is no automatic `.env` loader. All values are validated centrally in `evidara/config.py` at startup (`lifespan`) and re-checked by readiness; per-request getters remain the enforcement point so rotated secrets take effect without code changes.
 
 For any deployment:
 
 - Validate numeric settings as positive, reasonable values before accepting traffic.
-- Avoid trusting forwarded client-IP headers unless a known reverse proxy is configured to overwrite them; otherwise rate-limit identity can be inaccurate or spoofable.
+- Forwarded client-IP headers are honoured only from proxies listed in `EVIDARA_TRUSTED_PROXIES` (IPs/CIDRs); the XFF chain is walked hop-by-hop from the trusted peer. Direct clients cannot spoof their rate-limit identity.
 - Set the scanner user agent to an operational contact before permitted external pilot use.
 - Keep the database directory on persistent storage with permissions limited to the application and authorized operators.
 - Do not expose the debug/reload development server on an untrusted network.
@@ -264,7 +303,7 @@ For any deployment:
 | Unknown/malformed report ID | HTTP 404 | Deliberately do not distinguish malformed from absent UUID |
 | Report storage unavailable | Safe JSON HTTP 503 on save/read/export | Storage details are not returned; scan routes keep no-store/no-referrer headers |
 
-The health endpoint only proves that the route can respond. The readiness probe checks the two required tables are readable. There is no external metrics, tracing, error tracker, configured alert delivery, or audit log. Keep output logs free of bearer UUIDs, query strings, response bodies, and secrets. Add observability only with a defined data-minimization and retention policy.
+The health endpoint only proves that the route can respond. The readiness probe checks configuration validity and that the two required tables are readable. Operators get structured, value-free log lines for scan-child failures, clone/OSV failures, and cleanup failures (stage + error type + exit code only). There is no external metrics, tracing, error tracker, configured alert delivery, or audit log. Keep output logs free of bearer UUIDs, query strings, response bodies, and secrets.
 
 ## Test boundaries
 
@@ -316,8 +355,8 @@ Do not call the service production-ready until the selected deployment's configu
 | Database | SQLite | No separate service; single-host operational and concurrency constraints |
 | Report access | Random UUID bearer link | No signup friction; anyone with the URL can read the report |
 | Scanner | Narrow custom checks using standard libraries | Small footprint; scanner safety and network behavior remain the application's responsibility |
-| Integrations | None | No third-party data sharing or credential management in MVP |
-| Migration strategy | Idempotent initial DDL only | Safe for creating a fresh database, not changing an existing production schema |
+| Integrations | GitHub clone + OSV lookups (code scans), optional Playwright | Package names/versions and public repo contents are processed as documented; no target/report data is sent to third parties |
+| Migration strategy | `PRAGMA user_version` migrations (v1 = original schema) | Existing databases are adopted; future schema changes must add an explicit migration step |
 
 Revisit a decision only when customer evidence, risk, or operating scale makes its current consequence unacceptable. Document the alternative, trade-offs, and migration plan before changing the architecture.
 
@@ -329,4 +368,4 @@ The audit added a two-scan per-process admission cap (503 with Retry-After: 5 wh
 
 ## Scan execution boundary
 
-API/CLI syntax-normalize without network work, then run validation and checks through `evidara.execution` in a disposable subprocess. DNS validation, IP pinning, redirect checks and all scan operations are inside the default 90-second parent deadline. Timeout does not save a report. `body_limit.py` enforces actual mutation bytes before parsing. The child is not an OS security sandbox; see docs/RELIABILITY_PASS.md for limits and validation.
+API/CLI syntax-normalize without network work, then run validation and checks through `evidara.execution` in a disposable subprocess with a scrubbed environment. Repository code scans run in the same child-process boundary under their own deadline (`EVIDARA_CODE_SCAN_DEADLINE_SECONDS`, default 120s) with a live clone disk quota. On deadline the whole child process group is killed, so browser/git grandchildren cannot outlive it. DNS validation, IP pinning, redirect checks and all scan operations are inside the parent deadline; the child receives a slightly smaller internal budget so optional stages (scripts, deep, browser, legacy TLS) stop gracefully and return core findings instead of being killed (timeout still saves no report at the parent boundary). `body_limit.py` enforces actual mutation bytes before parsing. The child is not an OS security sandbox; independent egress isolation remains a deployment requirement. See docs/RELIABILITY_PASS.md for limits and validation.
