@@ -161,6 +161,8 @@ def _redact_findings(findings: list) -> list[dict]:
         occurrences = item.get("occurrences")
         if isinstance(occurrences, int) and not isinstance(occurrences, bool) and occurrences > 0:
             entry["occurrences"] = min(occurrences, 100000)
+        if item.get("fix_type") in ("auto", "guided", "manual"):
+            entry["fix_type"] = item["fix_type"]
         redacted.append(entry)
     return redacted
 

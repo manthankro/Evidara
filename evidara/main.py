@@ -8,6 +8,7 @@ import logging
 import os
 import re
 import sqlite3
+import tempfile
 from collections import defaultdict, deque
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager, suppress
@@ -28,10 +29,13 @@ from . import __version__, config
 from .analyst import analyze
 from .body_limit import BodyLimit
 from .checks import validate_target
+from .code_scan import clone as _git_clone
+from .code_scan import parse_repo as _parse_repo
 from .config import ConfigError
 from .deep_checks import ownership_token, proof_instructions, verification_secret
 from .execution import ScanDeadlineExceeded, run_checks
 from .execution import run_code_scan as scan_repository
+from .fixpack import generate as _generate_fixpack
 from .i18n import localized_findings
 from .paywall import code_is_valid, lock, unlock_code, unlock_secret
 from .pdf_report import render_pdf
@@ -60,7 +64,8 @@ def _rid() -> str:
 
 
 _METRICS = {"scans_total": 0, "scans_failed": 0, "code_scans_total": 0, "code_scans_failed": 0,
-            "jobs_total": 0, "unlock_success": 0, "unlock_failed": 0, "deletions_total": 0}
+            "jobs_total": 0, "unlock_success": 0, "unlock_failed": 0, "deletions_total": 0,
+            "fixpacks_total": 0, "fixpacks_failed": 0}
 _METRICS_LOCK = Lock()
 
 
@@ -495,6 +500,49 @@ def export_pdf(scan_id: str, request: Request, unlock: str | None = None, lang: 
         raise HTTPException(502, "The PDF could not be generated. Try the JSON export.") from exc
     return Response(content, media_type="application/pdf",
                     headers={"Content-Disposition": f'attachment; filename="evidara-{report["id"]}.pdf"'})
+
+
+@app.post("/api/scans/{scan_id}/fix-pack")
+def create_fix_pack(scan_id: str, request: Request) -> dict:
+    """Generate a verified fix pack (.patch) for a GitHub code-scan report.
+
+    Re-clones the public repo into a temporary directory, applies templated
+    auto-fixes to the copy, re-scans to verify, and returns the unified diff
+    plus before/after scores. The original repository is never modified.
+    """
+    report = _require_unlock(scan_id, None, request)
+    domain = str(report.get("domain") or "")
+    if not domain.startswith("github.com/"):
+        raise HTTPException(422, "Fix packs are available for GitHub code scans only.")
+    try:
+        owner, repo = _parse_repo(f"https://{domain.removeprefix('https://')}")
+    except ValueError as exc:
+        raise HTTPException(422, "This report does not contain a valid public GitHub repository.") from exc
+    client_ip = _client_ip(request)
+    rate_key = "fixpack:" + client_ip
+    _rate_limit(rate_key, 10)
+    if not _scan_slots.acquire(blocking=False):
+        _refund_rate_limit(rate_key)
+        raise HTTPException(503, "Scan capacity is busy. Please try again later.", headers={"Retry-After": "5"})
+    try:
+        with tempfile.TemporaryDirectory(prefix="evidara-fixpack-") as folder:
+            try:
+                _git_clone(owner, repo, Path(folder))
+            except ValueError as exc:
+                raise HTTPException(422, str(exc)) from exc
+            try:
+                result = _generate_fixpack(Path(folder) / "repo", report.get("findings", []),
+                                            int(report.get("score", 0)))
+            except (OSError, RuntimeError) as exc:
+                log.warning("fix-pack generation failed error_type=%s request_id=%s", type(exc).__name__, _rid())
+                raise HTTPException(502, "The fix pack could not be generated safely. Try again later.") from exc
+        _bump("fixpacks_total")
+        return {"report_id": report["id"], **result}
+    except HTTPException:
+        _bump("fixpacks_failed")
+        raise
+    finally:
+        _scan_slots.release()
 
 
 # ---------- asynchronous scan jobs ----------

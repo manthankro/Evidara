@@ -48,6 +48,14 @@ const STRINGS = {
     proof_option1: "Option 1: add a DNS {type} record named {name} with the value {value}",
     proof_option2: "Option 2: publish a text file at {path} containing only {content}",
     proof_network: "We could not reach Evidara.",
+    grade_note: "A snapshot of selected signals, not a guarantee.", fix_first_title: "Fix these first",
+    fixpack_eyebrow: "Automatic fixes", fixpack_title: "Verified fix pack",
+    fixpack_button: "Generate fix pack (.patch)", fixpack_checking: "Building your fix pack…",
+    fixpack_none: "No automatic fixes are available for this repo yet. Guided fixes are listed in the findings below.",
+    fixpack_download: "Download .patch", fixpack_failed: "The fix pack could not be generated. Try again later.",
+    fixpack_verified: "Every fix was verified by re-scanning the patched code. Review it, then apply with: git apply evidara-fix.patch",
+    fixpack_partial: "Some fixes could not be verified automatically — review those carefully before applying.",
+    fixpack_truncated: "The patch is very large and was truncated here.",
     lang_label: "Language",
     what_to_do: "What to do", best_contact: "Best next contact", next_contact: "Next contact",
     locked_word: "Locked", confidence_word: "confidence", scanned_word: "Scanned", expires_word: "Link expires",
@@ -106,6 +114,14 @@ const STRINGS = {
     proof_option1: "विकल्प 1: {name} नाम का DNS {type} रिकॉर्ड {value} मान के साथ जोड़ें",
     proof_option2: "विकल्प 2: {path} पर केवल {content} वाली पाठ फ़ाइल प्रकाशित करें",
     proof_network: "हम Evidara तक नहीं पहुँच सके।",
+    grade_note: "चुने गए संकेतों का स्नैपशॉट, गारंटी नहीं।", fix_first_title: "पहले ये ठीक करें",
+    fixpack_eyebrow: "स्वचालित सुधार", fixpack_title: "सत्यापित फ़िक्स पैक",
+    fixpack_button: "फ़िक्स पैक बनाएँ (.patch)", fixpack_checking: "आपका फ़िक्स पैक बन रहा है…",
+    fixpack_none: "इस रेपो के लिए अभी कोई स्वचालित सुधार उपलब्ध नहीं है। निर्देशित सुधार नीचे निष्कर्षों में सूचीबद्ध हैं।",
+    fixpack_download: ".patch डाउनलोड करें", fixpack_failed: "फ़िक्स पैक नहीं बनाया जा सका। बाद में फिर प्रयास करें।",
+    fixpack_verified: "हर सुधार पैच किए कोड की पुनः जाँच से सत्यापित हुआ। समीक्षा करें, फिर लागू करें: git apply evidara-fix.patch",
+    fixpack_partial: "कुछ सुधार स्वचालित रूप से सत्यापित नहीं हुए — लागू करने से पहले ध्यान से समीक्षा करें।",
+    fixpack_truncated: "पैच बहुत बड़ा है और यहाँ छोटा कर दिया गया है।",
     lang_label: "भाषा",
     what_to_do: "क्या करें", best_contact: "अगला सर्वोत्तम संपर्क", next_contact: "अगला संपर्क",
     locked_word: "लॉक", confidence_word: "विश्वास", scanned_word: "स्कैन किया गया", expires_word: "लिंक समाप्त",
@@ -164,6 +180,14 @@ const STRINGS = {
     proof_option1: "पर्याय 1: {name} नावाची DNS {type} नोंद {value} मूल्यासह घाला",
     proof_option2: "पर्याय 2: {path} वर फक्त {content} असलेली मजकूर फाईल प्रकाशित करा",
     proof_network: "आम्हाला Evidara शी संपर्क साधता आला नाही.",
+    grade_note: "निवडलेल्या संकेतांचा स्नॅपशॉट, हमी नाही.", fix_first_title: "आधी हे दुरुस्त करा",
+    fixpack_eyebrow: "स्वयंचलित दुरुस्त्या", fixpack_title: "पडताळलेले फिक्स पॅक",
+    fixpack_button: "फिक्स पॅक बनवा (.patch)", fixpack_checking: "तुमचे फिक्स पॅक बनवत आहोत…",
+    fixpack_none: "या रेपोसाठी अद्याप कोणतीही स्वयंचलित दुरुस्ती उपलब्ध नाही. मार्गदर्शित दुरुस्त्या खालील निष्कर्षांमध्ये आहेत.",
+    fixpack_download: ".patch डाउनलोड करा", fixpack_failed: "फिक्स पॅक बनवता आला नाही. नंतर पुन्हा प्रयत्न करा.",
+    fixpack_verified: "प्रत्येक दुरुस्ती पॅच केलेल्या कोडच्या पुन्हा तपासणीने पडताळली गेली. तपासा, मग लागू करा: git apply evidara-fix.patch",
+    fixpack_partial: "काही दुरुस्त्या स्वयंचलितपणे पडताळता आल्या नाहीत — लागू करण्यापूर्वी काळजीपूर्वक तपासा.",
+    fixpack_truncated: "पॅच खूप मोठा आहे आणि इथे लहान केला आहे.",
     lang_label: "भाषा",
     what_to_do: "काय करावे", best_contact: "पुढील सर्वोत्तम संपर्क", next_contact: "पुढील संपर्क",
     locked_word: "लॉक", confidence_word: "खात्री", scanned_word: "स्कॅन केले", expires_word: "लिंक समाप्त",
@@ -524,6 +548,68 @@ function animateScore(target) {
   requestAnimationFrame(tick);
 }
 
+function fixpackSummaryText(result) {
+  const n = result.applied.length;
+  if (uiLang === "hi") {
+    return `स्कोर ${result.score_before} → ${result.score_after} · ${n} स्वचालित सुधार लागू ${result.verified ? "और पुनः जाँच से सत्यापित" : "(सत्यापन आंशिक)"}`;
+  }
+  if (uiLang === "mr") {
+    return `स्कोअर ${result.score_before} → ${result.score_after} · ${n} स्वयंचलित दुरुस्त्या लागू ${result.verified ? "आणि पुन्हा तपासणीने पडताळल्या" : "(पडताळणी अंशतः)"}`;
+  }
+  return `Score ${result.score_before} → ${result.score_after} · ${n} automatic fix${n === 1 ? "" : "es"} applied${result.verified ? ", all verified by re-scan" : ", verification partial"}`;
+}
+
+function setupFixpack(report) {
+  const card = $("#fixpack");
+  const isCode = String(report.domain || "").startsWith("github.com/");
+  card.hidden = !isCode;
+  if (!isCode) return;
+  const button = $("#fixpack-button");
+  const download = $("#fixpack-download");
+  const summary = $("#fixpack-summary");
+  const appliedList = $("#fixpack-applied");
+  const note = $("#fixpack-note");
+  summary.textContent = "";
+  appliedList.replaceChildren();
+  note.textContent = "";
+  download.hidden = true;
+  button.disabled = false;
+  button.textContent = t("fixpack_button");
+  button.onclick = async () => {
+    button.disabled = true;
+    button.textContent = t("fixpack_checking");
+    try {
+      const response = await fetch(`/api/scans/${encodeURIComponent(report.id)}/fix-pack`, { method: "POST" });
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(typeof result.detail === "string" ? result.detail : t("fixpack_failed"));
+      if (!result.applied || result.applied.length === 0) {
+        summary.textContent = t("fixpack_none");
+        return;
+      }
+      summary.textContent = fixpackSummaryText(result);
+      appliedList.replaceChildren(...result.applied.map((entry) => {
+        const item = el("li");
+        const body = el("div");
+        body.append(el("strong", "", entry.summary), el("p", "owner", `${entry.file}${entry.count > 1 ? ` ×${entry.count}` : ""}`));
+        item.append(el("span", "rank", "✓"), body);
+        return item;
+      }));
+      const patchBlob = new Blob([result.patch || ""], { type: "text/plain" });
+      download.href = URL.createObjectURL(patchBlob);
+      download.download = `evidara-fix-${String(report.id).slice(0, 8)}.patch`;
+      download.textContent = t("fixpack_download");
+      download.hidden = false;
+      note.textContent = (result.verified ? t("fixpack_verified") : t("fixpack_partial"))
+        + (result.truncated ? ` ${t("fixpack_truncated")}` : "");
+    } catch (error) {
+      note.textContent = error instanceof TypeError ? t("err_network") : error.message;
+    } finally {
+      button.disabled = false;
+      button.textContent = t("fixpack_button");
+    }
+  };
+}
+
 function renderReport(report, scroll = true) {
   currentReportId = report.id;
   reportError.hidden = true;
@@ -608,6 +694,7 @@ function renderReport(report, scroll = true) {
   reportSection.hidden = false;
   showBooking(report.domain, report);
   renderAnalysis(report.analysis);
+  setupFixpack(report);
   history.replaceState(null, "", `/#report=${report.id}`);
   if (scroll) reportSection.scrollIntoView({ behavior: reduceMotion ? "auto" : "smooth", block: "start" });
   if (scroll) $("#report-title").focus({ preventScroll: true });

@@ -2,6 +2,13 @@
 
 Entries describe repository work, not published releases or production deployments.
 
+## 2026-12-27 — Phase 1 vibe-coder engine: deep audit + verified fix packs
+
+- Framework/stack detection (`evidara/frameworks.py`) from manifests, reported as an info finding on code scans.
+- Deep audit (`evidara/deep_audit.py`): 14 production-focused rules (browser-exposed secrets, SQL template interpolation, DOM XSS sinks, tokens in browser storage, weak password hashing, predictable Math.random tokens, sensitive logging, mutating routes without visible auth, open redirects, SSRF hints, cookies without httpOnly, error leakage, unbounded collections, wildcard CORS with credentials), each with file:line evidence, confidence, and fix type (auto/guided/manual). Test/fixture trees are excluded from deep rules; pattern secrets still scan everywhere.
+- Fix packs (`evidara/fixpack.py`, `POST /api/scans/{id}/fix-pack`): templated auto-fixes (.gitignore env entries, environment-driven Django/Flask debug, TLS verification re-enabled, Math.random token → crypto.randomUUID) applied to a disposable copy, compile-checked, and verified by re-scan; returns a unified-diff patch with before→after scores. Original repo never modified; secret values never echoed.
+- Report UI: fix-pack card for GitHub reports (EN/HI/MR), score delta, applied-fix list, .patch download. All new finding texts localized (83 translation entries).
+
 ## 2026-12-27 — real-mode preview; cloned-repo fetch actually fixed
 
 - Live testing exposed that real code scans never cloned successfully: git rejects `--config protocol.allow=https`, so every clone failed instantly (masked as a bad-link error). Fixed to `protocol.https.allow=always`, with a regression test on the exact git arguments. Clone/fetch failures (private, deleted, renamed, too large) now surface their own accurate "public repositories only" message instead of the link-format error.

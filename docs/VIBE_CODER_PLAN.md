@@ -2,7 +2,7 @@
 
 **One-line pitch:** *Built your app with AI? Evidara audits it like a security engineer — then fixes it, verifies the fix, and gives you a simple summary.*
 
-**Status:** plan (2026-12-27). Builds on the existing scanner, scoring, paywall, and
+**Status:** Phase 1 built (2026-12-27) — framework detection, deep rules v1 (14), verified fix-pack endpoint + report UI. Phases 2–4 remain planned below. Builds on the existing scanner, scoring, paywall, and
 EN/HI/MR reporting. Nothing in this plan weakens the current safety rules
 (consent-first, read-only, never stores secret values, deterministic output).
 

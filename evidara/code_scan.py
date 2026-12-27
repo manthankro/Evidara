@@ -18,6 +18,8 @@ log = logging.getLogger(__name__)
 import httpx
 
 from .checks import finding
+from .deep_audit import deep_findings as _deep_findings
+from .frameworks import detect_stack
 from .secret_patterns import assignment_secret_present, secret_types
 
 REPO_URL = re.compile(r"^https://github\.com/([A-Za-z0-9_.-]{1,100})/([A-Za-z0-9_.-]{1,100}?)(?:\.git)?/?$")
@@ -333,6 +335,12 @@ def scan_repository(url: str) -> tuple[str, list[dict]]:
         clone(owner, repo, Path(folder))
         root = Path(folder, "repo")
         findings = scan_files(root) + dependency_findings(root)
+        stack = detect_stack(root)
+        findings = findings + _deep_findings(root)
+    findings.append(finding("code_stack_detected", "info", f"Detected stack: {stack}",
+        "The primary stack was detected from manifest files (package.json, requirements, etc.). "
+        "Deep audit rules and fix guidance are tailored to it.",
+        "Nothing to do — this is context for the findings below.", "Developer", "high"))
     findings.append(finding("code_scan_scope", "info", "What this code scan covers",
         "Pattern checks for secrets, risky code and known vulnerable packages (npm package-lock, pinned "
         "requirements.txt and Pipfile.lock via OSV). It does not prove the logic is correct; "

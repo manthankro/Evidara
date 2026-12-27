@@ -210,6 +210,10 @@ Body as for `/api/scans`. Returns DNS and file ownership-proof instructions with
 
 Body `{"repo_url": "https://github.com/owner/repo", "consent": true}`. Returns a report in the same shape as `/api/scans` with `Cache-Control: no-store`; `domain` is `github.com/owner/repo` and `url` is canonicalized to `https://github.com/owner/repo`. Clones the public GitHub repository temporarily and sends pinned package names/versions to `https://api.osv.dev/v1/querybatch` for advisory lookup. Private or oversized repositories return 422. Large scans can take over a minute; prefer the async variant below.
 
+### `POST /api/scans/{scan_id}/fix-pack`
+
+For GitHub code-scan reports only. Re-clones the public repo into a temporary directory, applies templated auto-fixes to the copy (never the original), re-scans to verify, and returns `{"patch", "applied[]", "verified", "score_before", "score_after", "remaining_auto", "truncated"}`. The patch is a unified diff for `git apply`. Gated by the same unlock rules as exports (402 when the paid tier is on and locked), rate-limited to 10/hour per client, and counted in `evidara_fixpacks_total`. Website reports return 422.
+
 ### `POST /api/code-scans/async`
 
 Queues the same repository scan (identical consent, rate-limit and capacity rules). **202 response:** `{"job_id": "...", "status": "queued"}`. Poll `GET /api/scan-jobs/{job_id}`; on `done`, fetch the report with `GET /api/scans/{report_id}`.

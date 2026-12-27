@@ -6,9 +6,9 @@
   <meta name="theme-color" content="#0b2a4a">
   <meta name="description" content="Evidence-backed security checks for your website and code. Every finding shows what was seen, how sure we are and how to fix it.">
   <link rel="icon" type="image/svg+xml" href="/static/favicon.svg">
-  <link rel="stylesheet" href="/static/styles.css?v=20261227-2">
+  <link rel="stylesheet" href="/static/styles.css?v=20261227-3">
   <title>Evidara — security findings you can verify</title>
-  <script src="/static/app.js?v=20261227-2" defer></script>
+  <script src="/static/app.js?v=20261227-3" defer></script>
 </head>
 <body>
   <a class="skip" href="#main">Skip to content</a>
@@ -84,7 +84,7 @@
         <div class="score-card">
           <div class="score-ring" id="score-ring" data-grade="a"><div class="score-inner"><strong id="score">--</strong><span>/100</span></div></div>
           <p id="grade-label" class="grade-label"></p>
-          <p class="muted">A snapshot of selected signals, not a guarantee.</p>
+          <p class="muted" data-i18n="grade_note">A snapshot of selected signals, not a guarantee.</p>
         </div>
         <div id="analyst" class="card">
           <div class="card-head">
@@ -92,9 +92,22 @@
             <div><label class="sr-only" for="analyst-lang">Summary language</label><select id="analyst-lang"><option value="en">English</option><option value="hi">हिन्दी</option><option value="mr">मराठी</option></select></div>
           </div>
           <div id="analyst-summary" class="summary"></div>
-          <h4>Fix these first</h4>
+          <h4 data-i18n="fix_first_title">Fix these first</h4>
           <ol id="analyst-fix" class="fixlist"></ol>
           <p id="analyst-notes" class="fine"></p>
+        </div>
+      </div>
+
+      <div id="fixpack" class="card" hidden>
+        <div class="card-head">
+          <div><p class="eyebrow" data-i18n="fixpack_eyebrow">Automatic fixes</p><h3 data-i18n="fixpack_title">Verified fix pack</h3></div>
+        </div>
+        <p id="fixpack-summary"></p>
+        <ol id="fixpack-applied" class="fixlist"></ol>
+        <p id="fixpack-note" class="fine"></p>
+        <div class="report-actions">
+          <button id="fixpack-button" class="btn primary" type="button" data-i18n="fixpack_button">Generate fix pack (.patch)</button>
+          <a id="fixpack-download" class="btn" href="#" hidden>Download .patch</a>
         </div>
       </div>
 
