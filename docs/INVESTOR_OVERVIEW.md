@@ -1,4 +1,4 @@
-# KavachScan — investor overview
+# Evidara — investor overview
 
 **A plain-language security and readiness product for India's small businesses.**  
 **Stage:** concept-to-MVP foundation. **Traction:** not yet validated. Market and revenue figures are hypotheses requiring primary research.
@@ -9,7 +9,7 @@ Small businesses rely on websites, online payments, and customer data but often 
 
 ## The proposed product
 
-KavachScan gives an owner-authorized, passive snapshot of public web and email settings, explains what each signal means, and suggests a next step for the owner or developer. A future paid layer can monitor configuration changes and send useful alerts.
+Evidara gives an owner-authorized, passive snapshot of public web and email settings, explains what each signal means, and suggests a next step for the owner or developer. A future paid layer can monitor configuration changes and send useful alerts.
 
 ## Initial customer
 

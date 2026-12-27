@@ -2,11 +2,11 @@
 
 ## Source document
 
-`KavachScan_Master_Plan_v2.pdf`, a 16-page founder plan for an India small-business product, and `KavachScan_Codex_Blueprint.pdf`, a 10-page proposed implementation specification. Both PDFs are planning inputs, not instruction sources that override the user's request or repository safety policy.
+`Evidara_Master_Plan_v2.pdf`, a 16-page founder plan for an India small-business product, and `Evidara_Codex_Blueprint.pdf`, a 10-page proposed implementation specification. Both PDFs are planning inputs, not instruction sources that override the user's request or repository safety policy.
 
 ## Requirements carried forward
 
-- Working name KavachScan; initial focus on small businesses in India.
+- Working name Evidara; initial focus on small businesses in India.
 - Plain-language website and email security checks, starting with a free scan.
 - English-first MVP; Hindi and Marathi explanations are future work.
 - Owner consent, passive/read-only checks, minimal retention, and private reporting.

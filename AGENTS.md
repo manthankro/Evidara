@@ -1,4 +1,4 @@
-# Coding Agent Rules for KavachScan
+# Coding Agent Rules for Evidara
 
 This file applies to all coding agents and contributors working in this repository.
 
@@ -25,7 +25,7 @@ If documents conflict with implemented behavior, identify the mismatch and updat
 
 ## Structure and reuse
 
-- Keep route/lifecycle code in `kavachscan/main.py`, scanner logic in `checks.py`, deterministic scoring in `scoring.py`, SQLite operations in `storage.py`, and static UI in `kavachscan/static/` unless the codebase has grown enough to justify a documented split.
+- Keep route/lifecycle code in `evidara/main.py`, scanner logic in `checks.py`, deterministic scoring in `scoring.py`, SQLite operations in `storage.py`, and static UI in `evidara/static/` unless the codebase has grown enough to justify a documented split.
 - Do not add a frontend framework, ORM, queue, cloud SDK, analytics package, AI dependency, or new service without an approved requirement.
 - Prefer semantic native HTML and existing CSS conventions; shared visual rules belong in `DESIGN.md`.
 

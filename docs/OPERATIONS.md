@@ -1,12 +1,12 @@
-# KavachScan operations runbook
+# Evidara operations runbook
 
 This runbook prepares a single-instance controlled pilot. It does not provision hosting, HTTPS, backup storage, or an alert provider. Use the existing checkout and approved 90-day report policy. No accounts, payment integration, or external AI service is required for the current release.
 
 ## Build and start
 
-From the checkout, upgrade build tooling with `python -m pip install --upgrade 'pip>=26.2,<27'`, then install `python -m pip install -e '.[dev]'` in a Python 3.11+ virtual environment, then run `ruff check .` and `pytest -q`. Use `uvicorn kavachscan.main:app --host 127.0.0.1 --port 8000 --no-access-log` for local validation. Do not run reload mode publicly. Set `KAVACHSCAN_DATA_DIR` to a persistent private directory before deployment.
+From the checkout, upgrade build tooling with `python -m pip install --upgrade 'pip>=26.2,<27'`, then install `python -m pip install -e '.[dev]'` in a Python 3.11+ virtual environment, then run `ruff check .` and `pytest -q`. Use `uvicorn evidara.main:app --host 127.0.0.1 --port 8000 --no-access-log` for local validation. Do not run reload mode publicly. Set `EVIDARA_DATA_DIR` to a persistent private directory before deployment.
 
-Docker: `docker build -t kavachscan .`. In a managed proxy environment, supply a trusted combined CA bundle with `docker build --secret id=proxy_ca,src=/etc/ssl/certs/ca-certificates.crt -t kavachscan .`. Pip TLS verification stays enabled. The CA is mounted only during installation, not saved in image layers. The runtime uses a non-root user; Compose keeps data in its named volume. Do not use `compose down --volumes` on retained data.
+Docker: `docker build -t evidara .`. In a managed proxy environment, supply a trusted combined CA bundle with `docker build --secret id=proxy_ca,src=/etc/ssl/certs/ca-certificates.crt -t evidara .`. Pip TLS verification stays enabled. The CA is mounted only during installation, not saved in image layers. The runtime uses a non-root user; Compose keeps data in its named volume. Do not use `compose down --volumes` on retained data.
 
 The build context excludes local `.env` files, database directory, virtual environments, Git metadata, caches, and build outputs. Never add production secrets through build arguments or image files. The production container must remain behind an HTTPS reverse proxy with independent outbound network controls. Configure the proxy to avoid logging bearer report paths and reject untrusted forwarded client-IP headers.
 
@@ -23,7 +23,7 @@ The build context excludes local `.env` files, database directory, virtual envir
 
 Live report expiry is fixed at 90 days. Choose encrypted backup storage, backup frequency, backup retention, access controls, recovery point objective (RPO), and recovery time objective (RTO) before a pilot. Backups contain bearer IDs and findings; downloaded/exported copies and historical backups do not expire automatically with a live link.
 
-Use SQLite's online `Connection.backup()` API to create a consistent snapshot of an active database. Do not copy an open SQLite file with filesystem copy commands. Run the following from the activated development environment as an authorized operator. Provide `KAVACHSCAN_DATA_DIR` and a new `KAVACHSCAN_BACKUP_FILE` outside the checkout in an access-controlled backup directory. The destination must not exist.
+Use SQLite's online `Connection.backup()` API to create a consistent snapshot of an active database. Do not copy an open SQLite file with filesystem copy commands. Run the following from the activated development environment as an authorized operator. Provide `EVIDARA_DATA_DIR` and a new `EVIDARA_BACKUP_FILE` outside the checkout in an access-controlled backup directory. The destination must not exist.
 
 ```python
 import os
@@ -31,8 +31,8 @@ import sqlite3
 from contextlib import closing
 from pathlib import Path
 
-source = (Path(os.environ['KAVACHSCAN_DATA_DIR']) / 'kavachscan.db').resolve()
-destination = Path(os.environ['KAVACHSCAN_BACKUP_FILE']).resolve()
+source = (Path(os.environ['EVIDARA_DATA_DIR']) / 'evidara.db').resolve()
+destination = Path(os.environ['EVIDARA_BACKUP_FILE']).resolve()
 fd = os.open(destination, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
 os.close(fd)
 with closing(sqlite3.connect(source.as_uri() + '?mode=ro', uri=True)) as src:
@@ -49,7 +49,7 @@ Restore rehearsal:
 1. Keep the original database and backup intact. Stop any process writing to the proposed restore destination.
 2. Restore the completed snapshot into a new private data directory using SQLite's backup API, or copy the completed offline snapshot there. Do not copy the live source database.
 3. Run `PRAGMA quick_check` and `PRAGMA foreign_key_check` on the restored database. Verify a known synthetic report and its findings through the application before using real customer data.
-4. Start an isolated instance with the new `KAVACHSCAN_DATA_DIR`. Startup purges reports older than 90 days. Verify readiness and a known unexpired report/export without logging its bearer ID.
+4. Start an isolated instance with the new `EVIDARA_DATA_DIR`. Startup purges reports older than 90 days. Verify readiness and a known unexpired report/export without logging its bearer ID.
 5. Measure recovery time and compare it to the selected RPO/RTO. Only then switch the serving process to the restored directory; preserve rollback access to the previous directory.
 
 The test suite executes a synthetic report/findings roundtrip and integrity checks. No off-machine backup schedule, encryption infrastructure, production restore, or RPO/RTO has been verified.

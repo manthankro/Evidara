@@ -1,13 +1,13 @@
 services:
-  kavachscan:
+  evidara:
     build: .
     ports:
       - "8000:8000"
     environment:
-      KAVACHSCAN_DATA_DIR: /app/data
+      EVIDARA_DATA_DIR: /app/data
     volumes:
-      - kavachscan-data:/app/data
+      - evidara-data:/app/data
     restart: unless-stopped
 
 volumes:
-  kavachscan-data:
+  evidara-data:

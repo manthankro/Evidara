@@ -1,4 +1,4 @@
-# KavachScan Architecture
+# Evidara Architecture
 
 **Status:** MVP architecture source of truth  
 **Last reviewed:** 2026-10-28
@@ -46,7 +46,7 @@ Browser (HTML/CSS/JS)
 
 ```text
 .
-├── kavachscan/
+├── evidara/
 │   ├── main.py          # app lifecycle, routes, request validation, rate limit
 │   ├── checks.py        # target validation and passive HTTP/TLS/DNS checks
 │   ├── scoring.py       # deterministic severity deductions and grade
@@ -111,10 +111,10 @@ Use environment variables for data directory, request timeout, scan rate limit, 
 
 | Variable | Current purpose | Default |
 | --- | --- | --- |
-| `KAVACHSCAN_DATA_DIR` | SQLite data directory | `./data` |
-| `KAVACHSCAN_MAX_SCANS_PER_HOUR` | Per-client process-local scan limit | `5` |
-| `KAVACHSCAN_TIMEOUT_SECONDS` | Per-network-operation timeout | `8` |
-| `KAVACHSCAN_USER_AGENT` | Scanner identification header | `KavachScan/0.1 (authorized passive checks)` |
+| `EVIDARA_DATA_DIR` | SQLite data directory | `./data` |
+| `EVIDARA_MAX_SCANS_PER_HOUR` | Per-client process-local scan limit | `5` |
+| `EVIDARA_TIMEOUT_SECONDS` | Per-network-operation timeout | `8` |
+| `EVIDARA_USER_AGENT` | Scanner identification header | `Evidara/0.1 (authorized passive checks)` |
 
 ## Error handling
 
@@ -157,7 +157,7 @@ Only after validated product demand: add a durable database and migrations, auth
 
 ## Detailed component responsibilities
 
-### Application and routes — `kavachscan/main.py`
+### Application and routes — `evidara/main.py`
 
 - Construct the FastAPI application and initialize the SQLite schema in the application lifespan.
 - Serve the landing page and the static asset directory from the same origin as the API.
@@ -168,7 +168,7 @@ Only after validated product demand: add a durable database and migrations, auth
 
 The route currently performs the full scan synchronously. An HTTP request remains open during outbound operations; a two-scan per-process cap rejects excess work with 503; no durable queue or total-request scheduler exists.
 
-### Target validation and checks — `kavachscan/checks.py`
+### Target validation and checks — `evidara/checks.py`
 
 - Normalize a missing scheme to HTTPS, lowercase and normalize the hostname, reject URL credentials, query strings, IP literals, unsupported schemes, nonstandard ports, and non-public host answers.
 - Resolve A and AAAA records with a bounded DNS lifetime and reject the target if any returned address is not globally routable.
@@ -179,22 +179,22 @@ The route currently performs the full scan synchronously. An HTTP request remain
 
 For HTTP and TLS connections to a submitted website, resolve A and AAAA records with a bounded lifetime, validate the full address set, then connect only to those validated IPs. HTTP Host and TLS SNI/certificate verification continue to use the submitted hostname. Each redirect is re-resolved and revalidated. DNS record lookups still use the configured resolver; deployment egress restrictions remain a separate defense against resolver and network-level failures.
 
-### Scoring — `kavachscan/scoring.py`
+### Scoring — `evidara/scoring.py`
 
 - Use deterministic severity deductions from a starting score of 100.
 - Clamp the result to 0–100 and map it to A/B/C/D/F grade bands.
 - Informational signals have zero weight; an informational finding does not reduce the score.
 - This score summarizes the rules in code. It is not calibrated against a threat model, breach outcomes, industry baseline, or compliance standard.
 
-### Persistence — `kavachscan/storage.py`
+### Persistence — `evidara/storage.py`
 
-- Resolve the SQLite path from `KAVACHSCAN_DATA_DIR` and create its directory when needed.
+- Resolve the SQLite path from `EVIDARA_DATA_DIR` and create its directory when needed.
 - Open short-lived SQLite connections with row mappings and foreign keys enabled.
 - Initialize the two-table schema and finding lookup index idempotently during startup.
 - Insert one scan and all findings in a transaction; fetch a scan and its findings by UUID for report/export responses.
 - No list/search endpoint, user ownership table, migration version table, or scheduled backup service exists. A lifecycle task purges expired reports hourly and at startup; reads/writes also purge.
 
-### Browser interface — `kavachscan/static/`
+### Browser interface — `evidara/static/`
 
 - `index.html` defines the landing page and report container.
 - `styles.css` contains the current responsive visual rules.
@@ -280,7 +280,7 @@ The health endpoint only proves that the route can respond. The readiness probe 
 ### Local development
 
 - Install the package with `pip install -e ".[dev]"` in Python 3.11+.
-- Run `uvicorn kavachscan.main:app --reload` for local iteration.
+- Run `uvicorn evidara.main:app --reload` for local iteration.
 - Run `ruff check .` and `pytest -q` before proposing code changes.
 - Local SQLite data defaults to `./data` and is ignored by Git.
 
@@ -329,4 +329,4 @@ The audit added a two-scan per-process admission cap (503 with Retry-After: 5 wh
 
 ## Scan execution boundary
 
-API/CLI syntax-normalize without network work, then run validation and checks through `kavachscan.execution` in a disposable subprocess. DNS validation, IP pinning, redirect checks and all scan operations are inside the default 90-second parent deadline. Timeout does not save a report. `body_limit.py` enforces actual mutation bytes before parsing. The child is not an OS security sandbox; see docs/RELIABILITY_PASS.md for limits and validation.
+API/CLI syntax-normalize without network work, then run validation and checks through `evidara.execution` in a disposable subprocess. DNS validation, IP pinning, redirect checks and all scan operations are inside the default 90-second parent deadline. Timeout does not save a report. `body_limit.py` enforces actual mutation bytes before parsing. The child is not an OS security sandbox; see docs/RELIABILITY_PASS.md for limits and validation.

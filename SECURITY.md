@@ -2,13 +2,13 @@
 
 ## Safe use
 
-KavachScan is designed for owner-authorized passive checks of public website and DNS configuration. Use it only for domains you own or have explicit written permission to assess. Do not use it to test third-party systems without permission.
+Evidara is designed for owner-authorized passive checks of public website and DNS configuration. Use it only for domains you own or have explicit written permission to assess. Do not use it to test third-party systems without permission.
 
 The scanner does not attempt authentication, exploit vulnerabilities, brute force credentials, bypass access controls, or inspect private content. Do not add active probing without a separate safety review and explicit product scope.
 
 ## Report a vulnerability
 
-For a suspected vulnerability in KavachScan, contact the repository owner privately through GitHub. Do not include secrets or customer data in a public issue. Include reproduction steps, impact, and a safe proof of concept.
+For a suspected vulnerability in Evidara, contact the repository owner privately through GitHub. Do not include secrets or customer data in a public issue. Include reproduction steps, impact, and a safe proof of concept.
 
 ## Operational guidance
 

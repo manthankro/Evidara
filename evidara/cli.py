@@ -1,4 +1,4 @@
-"""Permission-first CLI: python -m kavachscan.cli URL --consent."""
+"""Permission-first CLI: python -m evidara.cli URL --consent."""
 
 import argparse
 import json
@@ -22,7 +22,7 @@ def main() -> int:
         parser.error("--timeout must be between 1 and 30 seconds")
     try:
         url = validate_target(args.url, resolve=False)
-        findings = run_checks(url, args.timeout, "KavachScan/0.1 (authorized passive checks)")
+        findings = run_checks(url, args.timeout, "Evidara/0.1 (authorized passive checks)")
     except (ValueError, OSError, RuntimeError, ScanDeadlineExceeded):
         print("The target could not be checked safely. Review the URL and network configuration.", file=sys.stderr)
         return 1

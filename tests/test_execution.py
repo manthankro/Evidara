@@ -5,8 +5,8 @@ import time
 import httpx
 import pytest
 
-from kavachscan.execution import ScanDeadlineExceeded, _execute, run_checks
-from kavachscan.main import app
+from evidara.execution import ScanDeadlineExceeded, _execute, run_checks
+from evidara.main import app
 
 
 def test_whole_scan_deadline_stops_a_real_child_process():
@@ -18,12 +18,12 @@ def test_whole_scan_deadline_stops_a_real_child_process():
 
 def test_invalid_target_fails_in_real_subprocess_without_network():
     with pytest.raises(ValueError, match="public website"):
-        run_checks("http://127.0.0.1", 1, "KavachScan fixture")
+        run_checks("http://127.0.0.1", 1, "Evidara fixture")
 
 
 @pytest.mark.parametrize("value", ["nan", "inf", "0", "1000"])
 def test_invalid_deadline_cannot_remove_bounds(monkeypatch, value):
-    monkeypatch.setenv("KAVACHSCAN_SCAN_DEADLINE_SECONDS", value)
+    monkeypatch.setenv("EVIDARA_SCAN_DEADLINE_SECONDS", value)
     with pytest.raises(RuntimeError, match="deadline"):
         run_checks("https://example.test", 8, "Fixture")
 
@@ -33,9 +33,9 @@ def test_timed_out_scan_never_saves_a_report_and_releases_capacity(monkeypatch):
         raise ScanDeadlineExceeded()
 
     from collections import defaultdict, deque
-    monkeypatch.setattr("kavachscan.main._requests", defaultdict(deque))
-    monkeypatch.setattr("kavachscan.main.run_checks", timeout)
-    monkeypatch.setattr("kavachscan.main.save_report", lambda _: pytest.fail("No partial report may be saved"))
+    monkeypatch.setattr("evidara.main._requests", defaultdict(deque))
+    monkeypatch.setattr("evidara.main.run_checks", timeout)
+    monkeypatch.setattr("evidara.main.save_report", lambda _: pytest.fail("No partial report may be saved"))
 
     async def exercise():
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:

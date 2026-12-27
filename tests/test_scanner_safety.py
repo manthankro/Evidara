@@ -3,14 +3,14 @@ import httpcore
 import httpx
 import pytest
 
-from kavachscan.checks import (
+from evidara.checks import (
     _http,
     _PinnedHTTPTransport,
     _PinnedNetworkBackend,
     public_addresses,
     validate_target,
 )
-from kavachscan.scoring import score_findings
+from evidara.scoring import score_findings
 
 
 def test_scoring_uses_plan_weights_and_clamps_at_zero():
@@ -38,7 +38,7 @@ def test_rejects_unsafe_or_ambiguous_targets(url):
 
 
 def test_normalizes_a_public_domain_after_dns_validation(monkeypatch):
-    monkeypatch.setattr("kavachscan.checks.public_addresses", lambda host: ["93.184.216.34"])
+    monkeypatch.setattr("evidara.checks.public_addresses", lambda host: ["93.184.216.34"])
     assert validate_target("example.com/") == "https://example.com/"
 
 
@@ -113,7 +113,7 @@ def test_public_addresses_uses_bounded_a_and_aaaa_queries(monkeypatch):
         records = {"A": ["93.184.216.34"], "AAAA": ["2606:4700:4700::1111"]}
         return Answer(records[record_type])
 
-    monkeypatch.setattr("kavachscan.checks.dns.resolver.resolve", resolve)
+    monkeypatch.setattr("evidara.checks.dns.resolver.resolve", resolve)
 
     assert public_addresses("example.com") == ["2606:4700:4700::1111", "93.184.216.34"]
     assert calls == [("example.com", "A", 3, False), ("example.com", "AAAA", 3, False)]
@@ -126,7 +126,7 @@ def test_public_addresses_rejects_a_mixed_public_and_private_answer(monkeypatch)
         def __iter__(self):
             return iter(["93.184.216.34", "10.0.0.5"])
 
-    monkeypatch.setattr("kavachscan.checks.dns.resolver.resolve", lambda *args, **kwargs: Answer())
+    monkeypatch.setattr("evidara.checks.dns.resolver.resolve", lambda *args, **kwargs: Answer())
 
     with pytest.raises(ValueError, match="non-public"):
         public_addresses("example.com")
@@ -140,7 +140,7 @@ def test_public_addresses_rejects_private_or_reserved_ipv4_and_ipv6(monkeypatch,
         def __iter__(self):
             return iter([address])
 
-    monkeypatch.setattr("kavachscan.checks.dns.resolver.resolve", lambda *args, **kwargs: Answer())
+    monkeypatch.setattr("evidara.checks.dns.resolver.resolve", lambda *args, **kwargs: Answer())
 
     with pytest.raises(ValueError, match="non-public"):
         public_addresses("example.com")
@@ -166,8 +166,8 @@ def test_redirect_is_revalidated_and_next_request_gets_its_own_pinned_transport(
             return httpx.Response(status, headers=headers, stream=httpx.ByteStream(body), request=request)
 
     validations = []
-    monkeypatch.setattr("kavachscan.checks.public_addresses", lambda host: validations.append(host) or ["93.184.216.34"])
-    monkeypatch.setattr("kavachscan.checks._PinnedHTTPTransport", FakeTransport)
+    monkeypatch.setattr("evidara.checks.public_addresses", lambda host: validations.append(host) or ["93.184.216.34"])
+    monkeypatch.setattr("evidara.checks._PinnedHTTPTransport", FakeTransport)
 
     response, body, final_url, findings = _http("https://example.com/", 2, "test-agent")
 
@@ -199,8 +199,8 @@ def test_dns_rebinding_to_private_address_is_rejected_before_connect(monkeypatch
             raise dns.resolver.NoAnswer
         return Answer(next(addresses))
 
-    monkeypatch.setattr("kavachscan.checks.dns.resolver.resolve", resolve)
-    monkeypatch.setattr("kavachscan.checks._PinnedHTTPTransport", lambda *args: connections.append(args))
+    monkeypatch.setattr("evidara.checks.dns.resolver.resolve", resolve)
+    monkeypatch.setattr("evidara.checks._PinnedHTTPTransport", lambda *args: connections.append(args))
 
     validated = validate_target("https://example.com/")
     with pytest.raises(ValueError, match="non-public"):
@@ -217,8 +217,8 @@ def test_cross_domain_redirect_is_rejected(monkeypatch):
             return httpx.Response(302, headers={"Location": "https://other.example/"},
                                   stream=httpx.ByteStream(b""), request=request)
 
-    monkeypatch.setattr("kavachscan.checks.public_addresses", lambda _host: ["93.184.216.34"])
-    monkeypatch.setattr("kavachscan.checks._PinnedHTTPTransport", lambda *_args: FakeTransport())
+    monkeypatch.setattr("evidara.checks.public_addresses", lambda _host: ["93.184.216.34"])
+    monkeypatch.setattr("evidara.checks._PinnedHTTPTransport", lambda *_args: FakeTransport())
 
     with pytest.raises(ValueError, match="different domain"):
         _http("https://example.com/", 2, "test-agent")
@@ -236,8 +236,8 @@ def test_redirect_following_stops_at_fixed_limit(monkeypatch):
             return httpx.Response(302, headers={"Location": "/next"},
                                   stream=httpx.ByteStream(b""), request=request)
 
-    monkeypatch.setattr("kavachscan.checks.public_addresses", lambda _host: ["93.184.216.34"])
-    monkeypatch.setattr("kavachscan.checks._PinnedHTTPTransport", FakeTransport)
+    monkeypatch.setattr("evidara.checks.public_addresses", lambda _host: ["93.184.216.34"])
+    monkeypatch.setattr("evidara.checks._PinnedHTTPTransport", FakeTransport)
 
     response, _body, _final_url, findings = _http("https://example.com/", 2, "test-agent")
 

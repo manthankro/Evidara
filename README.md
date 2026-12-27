@@ -1,7 +1,7 @@
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="public/brand/logo-dark.svg">
-    <img src="public/brand/logo-primary.svg" alt="KavachScan" width="480">
+    <img src="public/brand/logo-primary.svg" alt="Evidara" width="480">
   </picture>
 </p>
 
@@ -19,11 +19,21 @@
 
 > **Working MVP for controlled evaluation.** Local Python and Docker workflows are tested. This is not a deployed or independently audited customer service. Read the [production audit](docs/PRODUCTION_AUDIT.md) before public use.
 
-## Why KavachScan
+## See it running in two minutes
+
+```bash
+python -m venv .venv && source .venv/bin/activate     # Windows: .venv\Scripts\Activate.ps1
+python -m pip install -e '.[dev]'
+python demo.py                                       # then open http://127.0.0.1:8000
+```
+
+Demo mode shows the full interface with **sample findings**; nothing real is scanned. For real scans use `uvicorn evidara.main:app --no-access-log`.
+
+## Why Evidara
 
 A clinic, coaching institute, CA office, shop, agency, or independent website owner may rely on an outside developer without a security team of their own. Technical reports and limited budgets make it difficult to decide what to fix first.
 
-KavachScan turns selected public website and email settings into a plain-language snapshot: what was observed, how confident the check is, what to review, and who can help. *Kavach* means armour; the product's purpose is to make the next protective action clearer. Recurring monitoring is a future step, not a service running today.
+Evidara turns selected public website and email settings into a plain-language snapshot: what was observed, how confident the check is, what to review, and who can help. *Evidara* comes from "evidence": every finding shows what was observed, how confident the check is, and how to verify it. Recurring monitoring is a future step, not a service running today.
 
 ## How it works
 
@@ -52,7 +62,7 @@ Consent is a self-attestation, not verified ownership. Only assess sites you own
 | CLI | Consent-first JSON output without database persistence | **Implemented** |
 | DPDP readiness | Educational guidance/checklist | **Planned; not implemented**; legal review required |
 | Monitoring and alerts | Scheduled checks, change detection, email/WhatsApp | **Planned; not started in code** |
-| Languages | Hindi and Marathi explanations | **Planned; not started in code** |
+| Languages | Rule-based English and Hindi priority summary; Marathi explanations | **Partial**; Hindi summary implemented (needs native-speaker review), Marathi planned |
 | Commercial workflows | Billing, reseller tools, optional hardening services | **Planned; not implemented or offered by this repository** |
 
 See [project status](PROJECT_STATUS.md) for launch gates and [release plan](docs/RELEASE_PLAN.md) for the founder-plan crosswalk.
@@ -84,16 +94,16 @@ Grades: **A 90–100 · B 80–89 · C 70–79 · D 60–69 · F 0–59**. There
 Requirements: **Python 3.11+**, Git, and appropriate network access when scanning an authorized target. No SaaS account or API key is required. Docker/Compose are optional.
 
 ```bash
-git clone https://github.com/manthankro/KavachScan.git
-cd KavachScan
+git clone https://github.com/manthankro/Evidara.git
+cd Evidara
 python -m venv .venv
 source .venv/bin/activate
 python -m pip install --upgrade 'pip>=26.2,<27'
 python -m pip install -e '.[dev]'
-uvicorn kavachscan.main:app --reload --no-access-log
+uvicorn evidara.main:app --reload --no-access-log
 ```
 
-On Windows, activate with `.venv\Scripts\Activate.ps1`. Open `http://127.0.0.1:8000` locally. FastAPI serves the frontend and API together; there is no separate frontend build or Node runtime requirement. SQLite initializes automatically at `./data/kavachscan.db`.
+On Windows, activate with `.venv\Scripts\Activate.ps1`. Open `http://127.0.0.1:8000` locally. FastAPI serves the frontend and API together; there is no separate frontend build or Node runtime requirement. SQLite initializes automatically at `./data/evidara.db`.
 
 For container development:
 
@@ -101,7 +111,7 @@ For container development:
 docker compose up --build
 ```
 
-Compose retains data in the named `kavachscan-data` volume. **`docker compose down --volumes` deletes that data.** For a distributable image, use `docker build -t kavachscan .`; for a wheel, use `python -m pip wheel --no-deps . --wheel-dir dist`. An image or wheel build is not a production deployment. Managed-proxy CA setup and deployment prerequisites are in the [operations runbook](docs/OPERATIONS.md).
+Compose retains data in the named `evidara-data` volume. **`docker compose down --volumes` deletes that data.** For a distributable image, use `docker build -t evidara .`; for a wheel, use `python -m pip wheel --no-deps . --wheel-dir dist`. An image or wheel build is not a production deployment. Managed-proxy CA setup and deployment prerequisites are in the [operations runbook](docs/OPERATIONS.md).
 
 ### Configuration
 
@@ -109,10 +119,10 @@ All variables are optional for local use. The application **does not load .env f
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
-| `KAVACHSCAN_DATA_DIR` | `./data` | SQLite directory; use protected persistent storage in deployment |
-| `KAVACHSCAN_MAX_SCANS_PER_HOUR` | `5` | Per-client rolling-hour limit, in process memory |
-| `KAVACHSCAN_TIMEOUT_SECONDS` | `8` | Individual network-operation timeout, separate from the parent-enforced whole-scan deadline |
-| `KAVACHSCAN_USER_AGENT` | `KavachScan/0.1 (authorized passive checks)` | Outbound HTTP scanner identification |
+| `EVIDARA_DATA_DIR` | `./data` | SQLite directory; use protected persistent storage in deployment |
+| `EVIDARA_MAX_SCANS_PER_HOUR` | `5` | Per-client rolling-hour limit, in process memory |
+| `EVIDARA_TIMEOUT_SECONDS` | `8` | Individual network-operation timeout, separate from the parent-enforced whole-scan deadline |
+| `EVIDARA_USER_AGENT` | `Evidara/0.1 (authorized passive checks)` | Outbound HTTP scanner identification |
 
 The service allows two simultaneous scans per process. Limits reset on restart and do not coordinate across replicas. [Configuration details](docs/CONFIGURATION.md).
 
@@ -126,7 +136,7 @@ python -m pip check
 
 Tests use fixtures and mocks, not arbitrary public targets. Optional browser QA requires Playwright and Chromium: with the local server running, run `python tests/browser_smoke.py --base-url http://127.0.0.1:8000`. See the [audit evidence](docs/PRODUCTION_AUDIT.md) for checks actually run and remaining manual verification. No dedicated type-checker is configured.
 
-CLI syntax: `python -m kavachscan.cli YOUR_AUTHORIZED_URL --consent`. Use `--help` for options; this executes real checks and requires authorization.
+CLI syntax: `python -m evidara.cli YOUR_AUTHORIZED_URL --consent`. Use `--help` for options; this executes real checks and requires authorization.
 
 ## Architecture
 
@@ -159,7 +169,7 @@ Current stack: Python, FastAPI/Pydantic, Uvicorn, HTTPX/httpcore, dnspython, SQL
 ## Repository map
 
 ```text
-kavachscan/       API, scanner, scoring, SQLite, CLI, PDF renderer and static UI
+evidara/       API, scanner, scoring, SQLite, CLI, PDF renderer and static UI
 tests/           Deterministic unit/integration tests and optional browser smoke
 public/brand/    Vector logo family and social-preview artwork
 docs/            Methodology, brand, operations, audit and product planning
@@ -199,10 +209,33 @@ A passive snapshot cannot find every vulnerability or reveal a site's internal s
 
 Read [CONTRIBUTING.md](CONTRIBUTING.md) and [AGENTS.md](AGENTS.md) before proposing changes. Use synthetic fixtures and include relevant tests; report security issues privately according to [SECURITY.md](SECURITY.md).
 
-KavachScan is **proprietary; all rights reserved**. The existing [LICENSE](LICENSE) does not grant an open-source license. No licensing change is made by this presentation update.
+Evidara is **proprietary; all rights reserved**. The existing [LICENSE](LICENSE) does not grant an open-source license. No licensing change is made by this presentation update.
 
-Project: [manthankro/KavachScan](https://github.com/manthankro/KavachScan) · Maintainer profile: [manthankro](https://github.com/manthankro). No support email or public deployment is advertised without a verified destination.
+Project: [manthankro/Evidara](https://github.com/manthankro/Evidara) · Maintainer profile: [manthankro](https://github.com/manthankro). No support email or public deployment is advertised without a verified destination.
 
 ## Whole-scan execution budget
 
-`KAVACHSCAN_SCAN_DEADLINE_SECONDS` defaults to `90` (finite 5–180 seconds). API/CLI execute DNS validation and all checks in a disposable process terminated at that wall-clock deadline; API timeout returns 504 and stores no report. The per-operation `KAVACHSCAN_TIMEOUT_SECONDS` remains separate (finite 1–30 seconds). Actual mutation bodies are limited to 8 KiB before parsing (413), even when streamed or falsely declared. Startup/host/proxy resource and independent egress controls are still required. See [reliability evidence](docs/RELIABILITY_PASS.md).
+`EVIDARA_SCAN_DEADLINE_SECONDS` defaults to `90` (finite 5–180 seconds). API/CLI execute DNS validation and all checks in a disposable process terminated at that wall-clock deadline; API timeout returns 504 and stores no report. The per-operation `EVIDARA_TIMEOUT_SECONDS` remains separate (finite 1–30 seconds). Actual mutation bodies are limited to 8 KiB before parsing (413), even when streamed or falsely declared. Startup/host/proxy resource and independent egress controls are still required. See [reliability evidence](docs/RELIABILITY_PASS.md).
+
+## Secret check and booking
+
+The scanner reads the returned HTML and up to 8 same-host HTTPS scripts (1 MiB each) for likely secret formats. Matched values are not stored or tested. Third-party scripts are not read, and no match does not mean no secrets. Set `EVIDARA_BOOKING_EMAIL` to show a booking button on reports.
+
+Deep checks (`.env`, `.git`, source maps, CORS) run only when the owner proves control through a DNS TXT record or a well-known file. Set `EVIDARA_VERIFY_SECRET` (16+ characters) to enable them. They are fixed read-only requests to the same site; contents are never stored.
+
+## Code scan and browser checks
+
+`POST /api/code-scans` clones a public GitHub repo temporarily (shallow, size-capped) and checks for committed `.env` files, likely secrets, risky code patterns (SQL built by joining text, `eval`, unsafe HTML insertion, disabled TLS checks, debug mode, wildcard CORS) and known vulnerable npm/PyPI packages through the OSV database. Findings cite file and line, never the matched value. It cannot find access-control or business-logic flaws. Ownership-verified deep scans also load the page once in a Playwright browser (read-only: no clicks, forms or logins) to list endpoints and report repeated-request loops, server errors, slow calls, console errors and sensitive-looking fields returned to an anonymous visitor. Install with `pip install playwright && playwright install chromium`; without it the report says the browser checks did not run. Run the scanner on a host with egress isolation.
+
+## Priority summary
+
+Every report includes an `analysis` block (computed on read, not stored): risk level, an English and Hindi summary, the top five fixes ranked by severity, confidence and urgency, who to contact, and what could not be checked. It is rule-based; no AI model or API is used. The Hindi text should be reviewed by a native speaker before customer use.
+
+## Free and paid report view
+
+Set `EVIDARA_UNLOCK_SECRET` (16+ characters) to turn on the paid tier. Without it every report is shown in full.
+
+- **Free view:** score, grade, priority summary, the top 3 issues in full, and all informational context. Other findings show only a title and severity. JSON and PDF downloads are refused (HTTP 402).
+- **Paid view:** after you receive payment (UPI, transfer or invoice), run `python -m evidara.unlock REPORT_ID` and send the customer the code. They enter it on the report page, which then shows everything and enables downloads.
+- The code is derived from the report ID and your secret, so nothing extra is stored. Changing the secret invalidates all issued codes. Wrong guesses are limited to 30 per hour per client.
+- The customer sends you the report ID by email so you can issue the code. Treat it as confidential. Anyone with a report's code can unlock that report.

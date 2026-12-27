@@ -1,13 +1,13 @@
-# KavachScan Product Requirements Document
+# Evidara Product Requirements Document
 
 **Status:** MVP source of truth  
-**Product:** KavachScan  
+**Product:** Evidara  
 **Initial market:** Small businesses in India  
 **Last reviewed:** 2026-10-28
 
 ## 1. Product summary
 
-KavachScan gives an owner or authorized representative a plain-language snapshot of selected public website and email security signals. The visitor submits a public HTTP(S) website, confirms authority to scan it, receives a point-in-time report, and can share or download that report.
+Evidara gives an owner or authorized representative a plain-language snapshot of selected public website and email security signals. The visitor submits a public HTTP(S) website, confirms authority to scan it, receives a point-in-time report, and can share or download that report.
 
 The product is an educational triage tool. A scan is not a penetration test, security certification, compliance assessment, legal opinion, or guarantee that a site is safe.
 

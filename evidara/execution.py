@@ -36,18 +36,20 @@ def _execute(command: list[str], payload: dict, deadline: float) -> dict:
     return result
 
 
-def run_checks(url: str, timeout: float, user_agent: str) -> list[dict]:
-    deadline = float(os.getenv("KAVACHSCAN_SCAN_DEADLINE_SECONDS", "90"))
+def run_checks(url: str, timeout: float, user_agent: str, deep_token: str | None = None) -> list[dict]:
+    deadline = float(os.getenv("EVIDARA_SCAN_DEADLINE_SECONDS", "90"))
     if not math.isfinite(deadline) or not 5 <= deadline <= 180:
         raise RuntimeError("Invalid whole-scan deadline configuration.")
     if not math.isfinite(timeout) or not 1 <= timeout <= 30 or len(user_agent) > 200:
         raise RuntimeError("Invalid scanner configuration.")
     result = _execute(
-        [sys.executable, "-m", "kavachscan.execution"],
-        {"url": url, "timeout": timeout, "user_agent": user_agent}, deadline,
+        [sys.executable, "-m", "evidara.execution"],
+        {"url": url, "timeout": timeout, "user_agent": user_agent, "deep_token": deep_token}, deadline,
     )
     if result.get("invalid_target") is True:
         raise ValueError("The target could not be validated as a public website.")
+    if result.get("verification_failed") is True:
+        raise PermissionError("Ownership proof was not found.")
     findings = result.get("findings")
     if not isinstance(findings, list) or any(not isinstance(f, dict) for f in findings):
         raise RuntimeError("The scan returned incomplete evidence.")
@@ -56,13 +58,18 @@ def run_checks(url: str, timeout: float, user_agent: str) -> list[dict]:
 
 def main() -> int:
     try:
-        payload = json.loads(sys.stdin.read(4097))
+        payload = json.loads(sys.stdin.read(8192))
+        if not isinstance(payload, dict):
+            raise TypeError("Payload must be a JSON object")
         url = validate_target(payload["url"])
-        findings = inspect_target(url, payload["timeout"], payload["user_agent"])
+        findings = inspect_target(url, payload["timeout"], payload["user_agent"], payload.get("deep_token"))
         output = json.dumps({"findings": findings})
         if len(output.encode()) > 262144:
             raise RuntimeError("Output budget exceeded")
         print(output)
+        return 0
+    except PermissionError:
+        print(json.dumps({"verification_failed": True}))
         return 0
     except ValueError:
         print(json.dumps({"invalid_target": True}))

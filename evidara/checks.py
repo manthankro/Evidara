@@ -18,6 +18,11 @@ import dns.resolver
 import httpcore
 import httpx
 
+from .secret_patterns import secret_types
+
+MAX_SCRIPTS = 8
+MAX_SCRIPT_BYTES = 1_048_576
+
 
 def finding(check_id: str, severity: str, title: str, explanation: str, fix: str,
             owner: str = "Owner or developer", confidence: str = "medium") -> dict:
@@ -260,9 +265,74 @@ def _http(url: str, timeout: float, user_agent: str) -> tuple[httpx.Response | N
     return None, "", current, findings
 
 
-def run_checks(url: str, timeout: float, user_agent: str) -> list[dict]:
+def _fetch_script(url: str, host: str, timeout: float, user_agent: str) -> tuple[str, bool]:
+    """Read one same-host script. Returns its text and whether it was read completely."""
+    started = monotonic()
+    body = bytearray()
+    try:
+        transport = _PinnedHTTPTransport(host, public_addresses(host))
+        with (httpx.Client(timeout=timeout, follow_redirects=False, trust_env=False,
+                           transport=transport,
+                           headers={"User-Agent": user_agent, "Accept-Encoding": "identity"}) as client,
+              client.stream("GET", url) as response):
+            if (response.status_code != 200
+                    or response.headers.get("content-encoding", "identity").strip().lower() != "identity"):
+                return "", False
+            for chunk in response.iter_raw():
+                remaining = MAX_SCRIPT_BYTES + 1 - len(body)
+                if remaining > 0:
+                    body.extend(chunk[:remaining])
+                if len(body) > MAX_SCRIPT_BYTES or monotonic() - started > timeout:
+                    return body[:MAX_SCRIPT_BYTES].decode("utf-8", errors="replace"), False
+    except (ValueError, httpx.HTTPError, httpx.InvalidURL, httpcore.NetworkError,
+            httpcore.TimeoutException, httpcore.ProtocolError, OSError):
+        return body.decode("utf-8", errors="replace"), False
+    return body.decode("utf-8", errors="replace"), True
+
+
+def secret_findings(body: str, page_url: str, timeout: float, user_agent: str) -> list[dict]:
+    """Look for secrets in the returned HTML and a few scripts from the same HTTPS host."""
+    parser = _ResourceParser()
+    parser.feed(body)
+    host = urlparse(page_url).hostname or ""
+    urls: list[str] = []
+    complete = len(body.encode()) < 131072
+    for source in parser.scripts:
+        try:
+            target = urlparse(urljoin(page_url, source))
+            same_host = (target.scheme == "https" and target.hostname == host
+                         and target.port in (None, 443) and not target.username)
+        except ValueError:
+            same_host = False
+        if same_host and target.geturl() not in urls:
+            urls.append(target.geturl())
+    complete = complete and len(urls) <= MAX_SCRIPTS
+    found = set(secret_types(body))
+    for url in urls[:MAX_SCRIPTS]:
+        code, whole = _fetch_script(url, host, timeout, user_agent)
+        complete = complete and whole
+        found.update(secret_types(code))
+    findings = [finding(
+        "exposed_secret_" + label.lower().replace(" ", "_"), "critical",
+        f"Possible {label} in public code",
+        "Text matching this secret format was found in code any visitor can download. The value was not stored or tested.",
+        "If it is real, revoke and replace the key now, then move it to the server.",
+        "Website developer", "medium") for label in sorted(found)]
+    if not complete:
+        findings.append(finding("secret_check_incomplete", "info", "Public code was only partly checked",
+            "A page or script was too large, unavailable or beyond the script limit.",
+            "Ask your developer to review the full frontend build for secrets.",
+            "Website developer", "low"))
+    return findings
+
+
+def run_checks(url: str, timeout: float, user_agent: str, deep_token: str | None = None) -> list[dict]:
     parsed = urlparse(url)
     host = parsed.hostname or ""
+    if deep_token:
+        from .deep_checks import verify_ownership
+        if not verify_ownership(host, deep_token, timeout, user_agent):
+            raise PermissionError("Ownership proof was not found.")
     findings: list[dict] = []
     response, body, final_url, network_findings = _http(url, timeout, user_agent)
     findings.extend(network_findings)
@@ -319,7 +389,7 @@ def run_checks(url: str, timeout: float, user_agent: str) -> list[dict]:
                     "At least one cookie did not show Secure, HttpOnly, and SameSite attributes. Some cookies may not need every flag.",
                     "Review each cookie and enable the flags that match its use.", "Website developer", "medium"))
                 break
-        body = body if "text/html" in response.headers.get("content-type", "") else ""
+        body = body if "text/html" in response.headers.get("content-type", "").lower() else ""
         resources = _ResourceParser()
         resources.feed(body)
         if resources.insecure:
@@ -331,6 +401,10 @@ def run_checks(url: str, timeout: float, user_agent: str) -> list[dict]:
             findings.append(finding("cms_hint", "info", "WordPress appears to be in use",
                 "A public page reference suggests WordPress. This is an informational technology hint, not a vulnerability finding.",
                 "Keep WordPress core, themes, and plugins maintained.", "Website developer", "medium"))
+        findings.extend(secret_findings(body, final_url, timeout, user_agent))
+        if deep_token:
+            from .deep_checks import deep_findings
+            findings.extend(deep_findings(host, final_url, body, timeout, user_agent))
         security_url = f"{final_scheme}://{host}/.well-known/security.txt"
         try:
             addresses = public_addresses(host)
@@ -395,9 +469,12 @@ class _ResourceParser(HTMLParser):
     def __init__(self):
         super().__init__()
         self.insecure = False
+        self.scripts: list[str] = []
 
     def handle_starttag(self, tag, attrs):
         values = dict(attrs)
+        if tag == "script" and values.get("src"):
+            self.scripts.append(values["src"].strip())
         keys = {"script": ("src",), "img": ("src", "srcset"), "iframe": ("src",),
                 "audio": ("src",), "video": ("src", "poster"), "source": ("src", "srcset"),
                 "object": ("data",), "embed": ("src",)}.get(tag, ())

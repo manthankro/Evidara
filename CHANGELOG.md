@@ -26,3 +26,12 @@ Entries describe repository work, not published releases or production deploymen
 ## Reliability pass
 - Parent-enforced whole-scan subprocess deadline for API/CLI; no report is saved on timeout.
 - Enforce 8 KiB actual mutation bodies before JSON parsing and finite scan timing configuration.
+
+## Unreleased
+
+- Exposed secret check for public page code; booking email button; disclosure version updated.
+- Ownership verification and deep checks; disclosure version v3.
+- Public GitHub code scan and browser-observed checks for verified sites.
+- Rule-based priority analyst with English and Hindi summary.
+- Free and paid report views with operator-issued unlock codes.
+- Redesigned interface (tabs, bundled Inter font, redesigned report), demo mode, bare-address input fix, browser-scan slow-request fix.

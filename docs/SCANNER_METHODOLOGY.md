@@ -1,6 +1,6 @@
 # Scanner methodology
 
-KavachScan makes owner-authorized, read-only observations of selected public signals. A finding separates severity (prioritization) from confidence (strength of the observation). It does not establish exploitability, complete security, or compliance. This document describes checks.py and scoring.py, not every check proposed by the founder plan.
+Evidara makes owner-authorized, read-only observations of selected public signals. A finding separates severity (prioritization) from confidence (strength of the observation). It does not establish exploitability, complete security, or compliance. This document describes checks.py and scoring.py, not every check proposed by the founder plan.
 
 ## Input and connection boundary
 

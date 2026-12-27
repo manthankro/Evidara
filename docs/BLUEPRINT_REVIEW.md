@@ -1,6 +1,6 @@
 # Codex Blueprint Review
 
-**Reference:** `KavachScan_Codex_Blueprint.pdf`  
+**Reference:** `Evidara_Codex_Blueprint.pdf`  
 **Disposition:** Planning proposal reviewed against the approved MVP source documents  
 **Reviewed:** 2026-10-30
 

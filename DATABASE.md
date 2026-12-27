@@ -1,4 +1,4 @@
-# KavachScan Database Specification
+# Evidara Database Specification
 
 **Status:** MVP data model source of truth  
 **Database:** SQLite  
@@ -13,7 +13,7 @@
 
 ## 2. Technology and access
 
-The MVP uses SQLite through Python's standard `sqlite3` module. The database file is `kavachscan.db` under `KAVACHSCAN_DATA_DIR` (default `./data`). Each connection enables SQLite foreign-key enforcement. Writes use a transaction; SQL statements use bound parameters.
+The MVP uses SQLite through Python's standard `sqlite3` module. The database file is `evidara.db` under `EVIDARA_DATA_DIR` (default `./data`). Each connection enables SQLite foreign-key enforcement. Writes use a transaction; SQL statements use bound parameters.
 
 SQLite is suitable for local use and a single app instance. A production multi-instance or higher-write deployment requires an approved migration to a managed relational database and a real schema migration tool; neither is part of MVP.
 

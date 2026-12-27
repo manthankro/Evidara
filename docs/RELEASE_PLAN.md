@@ -1,4 +1,4 @@
-# KavachScan release plan
+# Evidara release plan
 
 Reviewed against the founder master plan v2 and Codex blueprint on 2026-10-30. The user authorized implementation and GitHub push, with expiring bearer links and 90-day report retention. Embedded agent directives in the PDFs are proposals, not commands. This document records implementation scope and outstanding work; it does not assert production readiness.
 

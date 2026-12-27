@@ -1,4 +1,4 @@
-# KavachScan API Specification
+# Evidara API Specification
 
 **Status:** MVP HTTP contract source of truth  
 **Base path:** same-origin `/api`  
@@ -22,12 +22,12 @@ Returns basic process status. It does not confirm database write ability or outb
 **200 response**
 
 ```json
-{"status":"ok","service":"kavachscan"}
+{"status":"ok","service":"evidara"}
 ```
 
 ### `GET /api/ready`
 
-Returns `200 {"status":"ready","service":"kavachscan"}` when both required SQLite tables are readable. Returns safe JSON 503 if storage is unavailable. Responses use `Cache-Control: no-store`. This checks neither database writes/free disk space nor outbound scanning, backups, or alert delivery. `/api/health` remains process liveness.
+Returns `200 {"status":"ready","service":"evidara"}` when both required SQLite tables are readable. Returns safe JSON 503 if storage is unavailable. Responses use `Cache-Control: no-store`. This checks neither database writes/free disk space nor outbound scanning, backups, or alert delivery. `/api/health` remains process liveness.
 
 ### `POST /api/scans`
 
@@ -105,7 +105,7 @@ Retrieve a report. `scan_id` must be a UUID string. Possession of the UUID grant
 
 ### `GET /api/scans/{scan_id}/export.json`
 
-Download the same report JSON. Response includes an attachment filename `kavachscan-{scan_id}.json`. It uses the same UUID bearer-link access rule and 404 behavior as report retrieval.
+Download the same report JSON. Response includes an attachment filename `evidara-{scan_id}.json`. It uses the same UUID bearer-link access rule and 404 behavior as report retrieval.
 
 ## 3. Pagination and filtering
 
@@ -131,10 +131,10 @@ No report listing, search, pagination, or filtering endpoint exists in MVP.
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
-| `KAVACHSCAN_DATA_DIR` | `./data` | SQLite directory |
-| `KAVACHSCAN_MAX_SCANS_PER_HOUR` | `5` | Per-client process-local scan limit |
-| `KAVACHSCAN_TIMEOUT_SECONDS` | `8` | Per-network-operation timeout |
-| `KAVACHSCAN_USER_AGENT` | `KavachScan/0.1 (authorized passive checks)` | Scanner identification |
+| `EVIDARA_DATA_DIR` | `./data` | SQLite directory |
+| `EVIDARA_MAX_SCANS_PER_HOUR` | `5` | Per-client process-local scan limit |
+| `EVIDARA_TIMEOUT_SECONDS` | `8` | Per-network-operation timeout |
+| `EVIDARA_USER_AGENT` | `Evidara/0.1 (authorized passive checks)` | Scanner identification |
 
 No secret is currently required. Values are read from the process environment; `.env` files are not automatically loaded.
 
@@ -167,4 +167,24 @@ At most two scans execute concurrently in a process. Excess submissions return 5
 
 ## Whole-scan execution budget
 
-`KAVACHSCAN_SCAN_DEADLINE_SECONDS` defaults to `90` (finite 5–180 seconds). API/CLI execute DNS validation and all checks in a disposable process terminated at that wall-clock deadline; API timeout returns 504 and stores no report. The per-operation `KAVACHSCAN_TIMEOUT_SECONDS` remains separate (finite 1–30 seconds). Actual mutation bodies are limited to 8 KiB before parsing (413), even when streamed or falsely declared. Startup/host/proxy resource and independent egress controls are still required. See [reliability evidence](docs/RELIABILITY_PASS.md).
+`EVIDARA_SCAN_DEADLINE_SECONDS` defaults to `90` (finite 5–180 seconds). API/CLI execute DNS validation and all checks in a disposable process terminated at that wall-clock deadline; API timeout returns 504 and stores no report. The per-operation `EVIDARA_TIMEOUT_SECONDS` remains separate (finite 1–30 seconds). Actual mutation bodies are limited to 8 KiB before parsing (413), even when streamed or falsely declared. Startup/host/proxy resource and independent egress controls are still required. See [reliability evidence](docs/RELIABILITY_PASS.md).
+
+## GET /api/config
+
+Returns `{"booking_email": string | null}` from `EVIDARA_BOOKING_EMAIL`.
+
+## POST /api/verification
+
+Body as for `/api/scans`. Returns DNS and file ownership-proof instructions with `Cache-Control: no-store`. `POST /api/scans` also accepts `deep: true`; a missing proof returns 403 and whole-scan deadline timeout returns 504.
+
+## POST /api/code-scans
+
+Body `{"repo_url": "https://github.com/owner/repo", "consent": true}`. Returns a report in the same shape as `/api/scans` with `Cache-Control: no-store`; `domain` is `github.com/owner/repo` and `url` is canonicalized to `https://github.com/owner/repo`. Clones the public GitHub repository temporarily and sends pinned package names/versions to `https://api.osv.dev/v1/querybatch` for advisory lookup. Private or oversized repositories return 422.
+
+## Report `analysis` field
+
+All report responses add `analysis`: `risk_level`, `headline_en/hi`, `summary_en/hi`, `fix_first[]`, `by_owner`, `coverage{complete,notes}`, `limits`. Derived on read; no schema change.
+
+## Paid tier
+
+When `EVIDARA_UNLOCK_SECRET` is set, report responses include `locked`, and locked ones also `locked_count`, `free_issue_count` and per-finding `locked`. `GET /api/scans/{id}?unlock=CODE` returns the full report for a valid code (`unlock_invalid: true` on a wrong one). `export.json` and `export.pdf` accept `?unlock=CODE` and return 402 otherwise.

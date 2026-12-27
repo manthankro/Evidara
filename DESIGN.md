@@ -1,11 +1,11 @@
-# KavachScan Design System and UX Specification
+# Evidara Design System and UX Specification
 
 **Status:** MVP visual and interaction source of truth  
 **Last reviewed:** 2026-10-28
 
 ## Visual direction
 
-KavachScan should feel calm, capable, and approachable to a small-business owner. Keep the existing warm paper background, deep green actions, restrained lime accents, white content surfaces, and plain language. Avoid generic gradients, decorative dashboards, fake trust badges, unverified customer logos, and alarmist security visuals.
+Evidara should feel calm, capable, and approachable to a small-business owner. Keep the existing warm paper background, deep green actions, restrained lime accents, white content surfaces, and plain language. Avoid generic gradients, decorative dashboards, fake trust badges, unverified customer logos, and alarmist security visuals.
 
 ### Design principles
 
@@ -248,3 +248,7 @@ The report provides JSON/PDF download, print/save-PDF, and a keyboard-operable s
 ## Verified browser behavior (2026-10-31)
 
 Synthetic browser QA covers 320/768/1280px widths, required consent, loading/empty/partial/error report states, malicious text escaping, severity filtering, print showing all findings, keyboard focus on the filter, and same-page fragment navigation. Grid children must permit shrinking and long report text must wrap. Hash changes must load the newly selected report and ignore stale earlier loads. These checks do not replace a contrast audit, screen-reader review, or 200% zoom walkthrough.
+
+## Visual identity update
+
+The Evidara identity in `docs/BRAND_GUIDELINES.md` (navy `#0B2A4A`, teal `#2DD4BF`, shield-E mark) replaces earlier green palette references.

@@ -27,12 +27,15 @@ jobs:
           python -m pip wheel --no-deps . --wheel-dir "$RUNNER_TEMP/wheels"
           python -m pip install --no-deps --target "$RUNNER_TEMP/installed" "$RUNNER_TEMP"/wheels/*.whl
           cd "$RUNNER_TEMP"
-          PYTHONPATH="$RUNNER_TEMP/installed" KAVACHSCAN_DATA_DIR="$RUNNER_TEMP/package-data" python - <<'PY'
+          PYTHONPATH="$RUNNER_TEMP/installed" EVIDARA_DATA_DIR="$RUNNER_TEMP/package-data" python - <<'PY'
           from pathlib import Path
           from fastapi.testclient import TestClient
-          from kavachscan.main import app
+          from evidara.main import app
           with TestClient(app) as client:
               assert 'Download PDF' in client.get('/').text
               assert client.get('/static/app.js').status_code == 200
               assert client.get('/static/styles.css').status_code == 200
+              assert client.get('/static/logo-primary.svg').status_code == 200
+              assert client.get('/static/favicon.svg').status_code == 200
+              assert client.get('/static/fonts/inter-400.woff2').status_code == 200
           PY

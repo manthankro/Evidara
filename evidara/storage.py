@@ -11,9 +11,9 @@ from uuid import UUID
 
 
 def _path() -> Path:
-    folder = Path(os.getenv("KAVACHSCAN_DATA_DIR", "./data"))
+    folder = Path(os.getenv("EVIDARA_DATA_DIR", "./data"))
     folder.mkdir(parents=True, exist_ok=True)
-    return folder / "kavachscan.db"
+    return folder / "evidara.db"
 
 
 def connect() -> sqlite3.Connection:

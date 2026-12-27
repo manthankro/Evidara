@@ -1,4 +1,4 @@
-# KavachScan production readiness audit
+# Evidara production readiness audit
 
 **Reviewed:** 2026-10-31  
 **Launch verdict:** NOT READY for an unrestricted public customer launch. The implemented one-off scanner supports local development and controlled evaluation. This is an engineering review, not an independent penetration test, legal opinion, or security certification.
@@ -28,9 +28,9 @@ No application data or secrets were migrated, no tables/columns changed, and no 
 - `ruff check .`: passed.
 - `pytest -q`: **67 passed**, including consent, SSRF/redirect safety, scoring, report persistence/expiry, PDF generation, storage errors, rollback/connection closure, readiness, capacity, bounded response/retry behavior, and backup/restore.
 - `python -m pip check`: passed after tooling upgrades.
-- `node --check kavachscan/static/app.js`: passed.
+- `node --check evidara/static/app.js`: passed.
 - `python tests/browser_smoke.py`: passed against a local server with synthetic API replies. Covers consent gating, loading, empty/partial results, escaping, PDF link, filtering, print visibility, three viewport widths, focus, rate-limit recovery, and missing report navigation. It does not scan an external target.
-- Dependency advisory audit: pip-audit 2.10.1 with PyPI service examined 35 package entries in the development virtual environment. Initial output contained 14 entries across pip/pytest, including duplicate identifiers; seven unique advisory IDs. After upgrades, zero vulnerability entries. Local editable `kavachscan` was skipped because it is not a PyPI distribution. Advisory lookup is time-specific and does not prove absence of vulnerabilities or audit container OS packages.
+- Dependency advisory audit: pip-audit 2.10.1 with PyPI service examined 35 package entries in the development virtual environment. Initial output contained 14 entries across pip/pytest, including duplicate identifiers; seven unique advisory IDs. After upgrades, zero vulnerability entries. Local editable `evidara` was skipped because it is not a PyPI distribution. Advisory lookup is time-specific and does not prove absence of vulnerabilities or audit container OS packages.
 - Container: built with the managed CA supplied as a temporary secret and TLS verification enabled. Ran as a non-root user; readiness and installed landing/static UI requests passed. No published public port or production deployment was created.
 - Recovery: synthetic report and finding rows were backed up with SQLite's backup API, restored into an isolated store, checked with `quick_check` and `foreign_key_check`, and read back through application storage. This does not establish production backup scheduling/encryption or an RPO/RTO.
 - No live-site scans, public deployment, independent accuracy benchmark, contrast audit, screen-reader walkthrough, 200% zoom walkthrough, load benchmark, or production alert/backup delivery test was performed.

@@ -2,13 +2,13 @@ import asyncio
 
 import httpx
 
-from kavachscan.main import app
+from evidara.main import app
 
 
 def test_consent_and_report_lifecycle(monkeypatch, tmp_path):
-    monkeypatch.setenv("KAVACHSCAN_DATA_DIR", str(tmp_path))
-    monkeypatch.setattr("kavachscan.checks.public_addresses", lambda host: ["93.184.216.34"])
-    monkeypatch.setattr("kavachscan.main.run_checks", lambda *args: [
+    monkeypatch.setenv("EVIDARA_DATA_DIR", str(tmp_path))
+    monkeypatch.setattr("evidara.checks.public_addresses", lambda host: ["93.184.216.34"])
+    monkeypatch.setattr("evidara.main.run_checks", lambda *args: [
         {"check_id": "fixture", "severity": "low", "title": "Example finding",
          "explanation": "A sample signal.", "fix": "Review it.", "owner": "Developer",
          "confidence": "high"},
@@ -68,9 +68,9 @@ def test_expired_reports_cannot_be_read_or_exported(monkeypatch, tmp_path):
     from datetime import UTC, datetime, timedelta
     from uuid import uuid4
 
-    from kavachscan.storage import save_report
+    from evidara.storage import save_report
 
-    monkeypatch.setenv("KAVACHSCAN_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("EVIDARA_DATA_DIR", str(tmp_path))
     async def exercise():
         async with (app.router.lifespan_context(app) as _,
                     httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client):

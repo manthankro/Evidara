@@ -1,4 +1,4 @@
-# KavachScan Implementation Plan
+# Evidara Implementation Plan
 
 **Planning basis:** `PRD.md`, `DESIGN.md`, `ARCHITECTURE.md`, `DATABASE.md`, `API.md`, and `AGENTS.md`  
 **Status:** MVP foundation is implemented. Target-connection pinning and key report failure states are implemented; deployment controls and manual accessibility/layout review remain.  
@@ -53,7 +53,7 @@ Make public target validation robust against DNS rebinding and time-of-check/tim
 
 ### Likely files
 
-`kavachscan/checks.py`, `tests/test_scanner_safety.py`, deployment documentation, possibly `Dockerfile`/deployment config only if an approved egress policy is available.
+`evidara/checks.py`, `tests/test_scanner_safety.py`, deployment documentation, possibly `Dockerfile`/deployment config only if an approved egress policy is available.
 
 ### Dependencies
 
@@ -87,7 +87,7 @@ Make scan and report states clear, keyboard accessible, and consistent with `DES
 
 ### Likely files
 
-`kavachscan/static/index.html`, `kavachscan/static/app.js`, `kavachscan/static/styles.css`, optional manual QA notes.
+`evidara/static/index.html`, `evidara/static/app.js`, `evidara/static/styles.css`, optional manual QA notes.
 
 ### Dependencies
 
@@ -121,7 +121,7 @@ Prevent avoidable resource exhaustion and make limits meaningful for the intende
 
 ### Likely files
 
-`kavachscan/main.py`, `kavachscan/checks.py`, `docs/CONFIGURATION.md`, `API.md`, relevant tests. Add dependencies only with a documented deployment need.
+`evidara/main.py`, `evidara/checks.py`, `docs/CONFIGURATION.md`, `API.md`, relevant tests. Add dependencies only with a documented deployment need.
 
 ### Dependencies
 
@@ -155,7 +155,7 @@ Implement the approved report access, retention, deletion, and recovery policy b
 
 ### Likely files
 
-`kavachscan/storage.py`, new migration/storage modules only if needed, `DATABASE.md`, `API.md`, `PRD.md`, tests, operational docs.
+`evidara/storage.py`, new migration/storage modules only if needed, `DATABASE.md`, `API.md`, `PRD.md`, tests, operational docs.
 
 ### Dependencies
 
@@ -220,7 +220,7 @@ Add roadmap capabilities only after the corresponding validation gate and approv
 - PDF export and additional languages.
 - Payments, pricing plans, and reseller workflows.
 - Awareness content and compliance templates after qualified legal review.
-- Proposals from `KavachScan_Codex_Blueprint.pdf`: Next.js frontend, Supabase/Postgres, Gemini-generated explanations, owner contact fields, dashboard, and DPDP workflows. See `docs/BLUEPRINT_REVIEW.md`; these require explicit scope, privacy, security, and architecture decisions before implementation.
+- Proposals from `Evidara_Codex_Blueprint.pdf`: Next.js frontend, Supabase/Postgres, Gemini-generated explanations, owner contact fields, dashboard, and DPDP workflows. See `docs/BLUEPRINT_REVIEW.md`; these require explicit scope, privacy, security, and architecture decisions before implementation.
 
 ### Likely files
 

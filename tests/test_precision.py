@@ -5,8 +5,8 @@ import dns.exception
 import dns.resolver
 import pytest
 
-from kavachscan.checks import _dns, _ResourceParser, email_findings
-from kavachscan.storage import get_report, initialize, purge_expired, save_report
+from evidara.checks import _dns, _ResourceParser, email_findings
+from evidara.storage import get_report, initialize, purge_expired, save_report
 
 
 @pytest.mark.parametrize('html,expected', [
@@ -27,7 +27,7 @@ def test_mixed_content_resource_precision(html, expected):
 def test_dns_timeout_is_not_an_absent_record(monkeypatch):
     def fail(*args, **kwargs):
         raise dns.exception.Timeout
-    monkeypatch.setattr('kavachscan.checks.dns.resolver.resolve', fail)
+    monkeypatch.setattr('evidara.checks.dns.resolver.resolve', fail)
     with pytest.raises(dns.exception.Timeout):
         _dns('example.com', 'TXT')
     findings = email_findings('example.com')
@@ -38,7 +38,7 @@ def test_dns_timeout_is_not_an_absent_record(monkeypatch):
 def test_txt_chunks_are_joined(monkeypatch):
     class Record:
         strings = (b'v=spf1 ', b'-all')
-    monkeypatch.setattr('kavachscan.checks.dns.resolver.resolve', lambda *a, **k: [Record()])
+    monkeypatch.setattr('evidara.checks.dns.resolver.resolve', lambda *a, **k: [Record()])
     assert _dns('example.com', 'TXT') == ['v=spf1 -all']
 
 
@@ -56,13 +56,13 @@ def test_dmarc_policy_analysis(monkeypatch, policy, expected):
         if kind == 'TXT' and name == 'example.com':
             return ['v=spf1 -all']
         return []
-    monkeypatch.setattr('kavachscan.checks._dns', query)
+    monkeypatch.setattr('evidara.checks._dns', query)
     dmarc = [f['check_id'] for f in email_findings('example.com') if f['check_id'].startswith('dmarc')]
     assert dmarc == ([expected] if expected else [])
 
 
 def test_report_expiry_cascades_findings_and_preserves_recent_reports(monkeypatch, tmp_path):
-    monkeypatch.setenv('KAVACHSCAN_DATA_DIR', str(tmp_path))
+    monkeypatch.setenv('EVIDARA_DATA_DIR', str(tmp_path))
     initialize()
     def report(age):
         now = (datetime.now(UTC) - timedelta(days=age)).isoformat()
@@ -78,7 +78,7 @@ def test_report_expiry_cascades_findings_and_preserves_recent_reports(monkeypatc
 
 
 def test_partial_address_resolution_fails_closed(monkeypatch):
-    from kavachscan.checks import public_addresses
+    from evidara.checks import public_addresses
 
     class Answer:
         rrset = True
@@ -88,7 +88,7 @@ def test_partial_address_resolution_fails_closed(monkeypatch):
         if kind == 'AAAA':
             raise dns.exception.Timeout
         return Answer()
-    monkeypatch.setattr('kavachscan.checks.dns.resolver.resolve', resolve)
+    monkeypatch.setattr('evidara.checks.dns.resolver.resolve', resolve)
     with pytest.raises(ValueError, match='could not complete'):
         public_addresses('example.com')
 
@@ -96,14 +96,14 @@ def test_partial_address_resolution_fails_closed(monkeypatch):
 def test_https_downgrade_is_refused(monkeypatch):
     import httpx
 
-    from kavachscan.checks import _http
+    from evidara.checks import _http
 
     class Transport(httpx.BaseTransport):
         def handle_request(self, request):
             return httpx.Response(302, headers={'location': 'http://example.com/'},
                                   stream=httpx.ByteStream(b''), request=request)
-    monkeypatch.setattr('kavachscan.checks.public_addresses', lambda host: ['93.184.216.34'])
-    monkeypatch.setattr('kavachscan.checks._PinnedHTTPTransport', lambda *args: Transport())
+    monkeypatch.setattr('evidara.checks.public_addresses', lambda host: ['93.184.216.34'])
+    monkeypatch.setattr('evidara.checks._PinnedHTTPTransport', lambda *args: Transport())
     with pytest.raises(ValueError, match='unencrypted'):
         _http('https://example.com/', 1, 'test')
 
@@ -118,17 +118,17 @@ def test_https_downgrade_is_refused(monkeypatch):
 def test_header_and_cookie_values_are_checked(monkeypatch, headers, expected):
     import httpx
 
-    from kavachscan.checks import run_checks
+    from evidara.checks import run_checks
 
     response = httpx.Response(200, headers={'content-type': 'text/html', **headers}, content=b'')
-    monkeypatch.setattr('kavachscan.checks._http', lambda *args: (response, '', 'https://example.com/', []))
-    monkeypatch.setattr('kavachscan.checks.email_findings', lambda host: [])
-    monkeypatch.setattr('kavachscan.checks.public_addresses', lambda host: ['93.184.216.34'])
-    monkeypatch.setattr('kavachscan.checks._has_dnssec_key', lambda host: True)
-    monkeypatch.setattr('kavachscan.checks._supports_legacy_tls', lambda *args: False)
+    monkeypatch.setattr('evidara.checks._http', lambda *args: (response, '', 'https://example.com/', []))
+    monkeypatch.setattr('evidara.checks.email_findings', lambda host: [])
+    monkeypatch.setattr('evidara.checks.public_addresses', lambda host: ['93.184.216.34'])
+    monkeypatch.setattr('evidara.checks._has_dnssec_key', lambda host: True)
+    monkeypatch.setattr('evidara.checks._supports_legacy_tls', lambda *args: False)
     def unavailable(*args):
         raise OSError('fixture')
-    monkeypatch.setattr('kavachscan.checks._connect_public', unavailable)
+    monkeypatch.setattr('evidara.checks._connect_public', unavailable)
     monkeypatch.setattr(httpx.Client, 'head', lambda *a, **k: httpx.Response(404))
     findings = run_checks('https://example.com/', 1, 'test')
     assert expected in [f['check_id'] for f in findings]
@@ -138,13 +138,13 @@ def test_header_and_cookie_values_are_checked(monkeypatch, headers, expected):
 def test_pinned_transport_network_failure_is_partial_not_a_false_defect(monkeypatch):
     import httpcore
 
-    from kavachscan.checks import _http
+    from evidara.checks import _http
 
     class FailingTransport:
         def __init__(self, *args):
             raise httpcore.ConnectError('fixture connection failure')
-    monkeypatch.setattr('kavachscan.checks.public_addresses', lambda host: ['93.184.216.34'])
-    monkeypatch.setattr('kavachscan.checks._PinnedHTTPTransport', FailingTransport)
+    monkeypatch.setattr('evidara.checks.public_addresses', lambda host: ['93.184.216.34'])
+    monkeypatch.setattr('evidara.checks._PinnedHTTPTransport', FailingTransport)
     response, _, _, findings = _http('https://example.com', 1, 'fixture')
     assert response is None
     assert findings[0]['check_id'] == 'http_reachable'
@@ -154,11 +154,11 @@ def test_pinned_transport_network_failure_is_partial_not_a_false_defect(monkeypa
 def test_slow_stream_stops_after_transfer_budget(monkeypatch):
     import httpx
 
-    from kavachscan.checks import _http
+    from evidara.checks import _http
 
     clock = iter([0, 0, 2])
-    monkeypatch.setattr('kavachscan.checks.monotonic', lambda: next(clock))
-    monkeypatch.setattr('kavachscan.checks.public_addresses', lambda host: ['93.184.216.34'])
+    monkeypatch.setattr('evidara.checks.monotonic', lambda: next(clock))
+    monkeypatch.setattr('evidara.checks.public_addresses', lambda host: ['93.184.216.34'])
     class Stream(httpx.SyncByteStream):
         def __iter__(self):
             for _ in range(100):
@@ -166,7 +166,7 @@ def test_slow_stream_stops_after_transfer_budget(monkeypatch):
     class Transport(httpx.BaseTransport):
         def handle_request(self, request):
             return httpx.Response(200, stream=Stream(), request=request)
-    monkeypatch.setattr('kavachscan.checks._PinnedHTTPTransport', lambda *args: Transport())
+    monkeypatch.setattr('evidara.checks._PinnedHTTPTransport', lambda *args: Transport())
     response, _, _, findings = _http('https://example.com', 1, 'fixture')
     assert response is None
     assert findings[0]['check_id'] == 'http_reachable'
@@ -175,7 +175,7 @@ def test_slow_stream_stops_after_transfer_budget(monkeypatch):
 def test_pinned_backend_retries_core_connection_failures(monkeypatch):
     import httpcore
 
-    from kavachscan.checks import _PinnedNetworkBackend
+    from evidara.checks import _PinnedNetworkBackend
 
     marker = object()
     def connect(_backend, address, *args):
@@ -188,15 +188,15 @@ def test_pinned_backend_retries_core_connection_failures(monkeypatch):
 
 
 def test_public_address_retries_share_one_connection_budget(monkeypatch):
-    from kavachscan.checks import _connect_public
+    from evidara.checks import _connect_public
 
     ticks = iter([0, 0, 2])
     attempts = []
-    monkeypatch.setattr('kavachscan.checks.monotonic', lambda: next(ticks))
+    monkeypatch.setattr('evidara.checks.monotonic', lambda: next(ticks))
     def unavailable(address, timeout):
         attempts.append(address)
         raise OSError('fixture')
-    monkeypatch.setattr('kavachscan.checks.socket.create_connection', unavailable)
+    monkeypatch.setattr('evidara.checks.socket.create_connection', unavailable)
     with pytest.raises(TimeoutError):
         _connect_public(443, ['93.184.216.34', '1.1.1.1'], 1)
     assert len(attempts) == 1

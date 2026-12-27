@@ -1,4 +1,4 @@
-"""Severity scoring for the first KavachScan MVP."""
+"""Severity scoring for the first Evidara MVP."""
 
 WEIGHTS = {"critical": 15, "high": 8, "medium": 4, "low": 2, "info": 0}
 
