@@ -2,6 +2,11 @@
 
 Entries describe repository work, not published releases or production deployments.
 
+## 2026-12-27 — real-mode preview; cloned-repo fetch actually fixed
+
+- Live testing exposed that real code scans never cloned successfully: git rejects `--config protocol.allow=https`, so every clone failed instantly (masked as a bad-link error). Fixed to `protocol.https.allow=always`, with a regression test on the exact git arguments. Clone/fetch failures (private, deleted, renamed, too large) now surface their own accurate "public repositories only" message instead of the link-format error.
+- `python demo.py --real` runs the production app (real scans, temporary database, no paywall) with only the preview-embedding header relaxation; used for the hosted preview so visitors get genuine results — private repositories are rejected with an explanation instead of a fabricated score.
+
 ## 2026-12-27 — full report localization, async code scans, occurrence-aware scoring
 
 - Finding titles, explanations and fixes are now available in Hindi and Marathi (`evidara/i18n.py`), not just the UI chrome and analyst summary. Scan requests accept `lang`, and `GET /api/scans/{id}` plus both exports accept `?lang=hi|mr`; reports stay stored in English and translate on read. Switching the language picker with a report open re-renders it immediately. Evidence specifics (file locations, counts, package/cipher names) are preserved in the translated text.

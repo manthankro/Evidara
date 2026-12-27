@@ -118,3 +118,57 @@ def test_async_code_scan_job_flow(api_client, monkeypatch):
     assert report["findings"][0]["title"] == "eval() किंवा new Function() वापरले जाते"
     assert api_client.post("/api/code-scans/async",
                            json={"repo_url": "https://github.com/example/app", "consent": False}).status_code == 400
+
+
+def test_clone_failure_says_public_repositories_only(monkeypatch, tmp_path):
+    """A private/missing repo must fail clearly — never a fabricated score."""
+    from evidara import code_scan
+
+    class FailedProcess:
+        returncode = 128
+
+        def poll(self):
+            return 128
+
+        def wait(self):
+            return 128
+
+    monkeypatch.setattr(code_scan.subprocess, "Popen", lambda *a, **k: FailedProcess())
+    with pytest.raises(ValueError, match="public repositories only"):
+        code_scan.clone("someowner", "private-repo", tmp_path)
+
+
+def test_clone_uses_valid_git_protocol_config(monkeypatch, tmp_path):
+    """Regression: '--config protocol.allow=https' made every real clone fail."""
+    from evidara import code_scan
+
+    captured = {}
+
+    class OkProcess:
+        returncode = 0
+
+        def poll(self):
+            return 0
+
+        def wait(self):
+            return 0
+
+    def fake_popen(command, **kwargs):
+        captured["command"] = command
+        return OkProcess()
+
+    monkeypatch.setattr(code_scan.subprocess, "Popen", fake_popen)
+    code_scan.clone("owner", "repo", tmp_path)  # must not raise
+    assert "protocol.https.allow=always" in captured["command"]
+    assert "protocol.allow=https" not in captured["command"]
+
+
+def test_fetch_failed_maps_to_public_only_message(monkeypatch):
+    from evidara import execution
+
+    monkeypatch.setattr(execution, "_execute", lambda *a, **k: {"fetch_failed": True})
+    with pytest.raises(ValueError, match="public repositories only"):
+        execution.run_code_scan("https://github.com/owner/private-repo")
+    monkeypatch.setattr(execution, "_execute", lambda *a, **k: {"invalid_repo": True})
+    with pytest.raises(ValueError, match="public GitHub repository link"):
+        execution.run_code_scan("not-a-link")

@@ -132,6 +132,9 @@ def run_code_scan(repo_url: str) -> tuple[str, list[dict]]:
         {"mode": "code", "repo_url": repo_url},
         deadline,
     )
+    if result.get("fetch_failed") is True:
+        raise ValueError("This repository could not be fetched. It may be private, deleted, renamed or too large. "
+                         "Evidara scans public repositories only — make it public and try again.")
     if result.get("invalid_repo") is True:
         raise ValueError("Enter a public GitHub repository link such as https://github.com/owner/repo.")
     domain = result.get("domain")
@@ -199,8 +202,13 @@ def main() -> int:
     except PermissionError:
         print(json.dumps({"verification_failed": True}))
         return 0
-    except ValueError:
-        kind = "invalid_repo" if isinstance(payload, dict) and payload.get("mode") == "code" else "invalid_target"
+    except ValueError as exc:
+        if isinstance(payload, dict) and payload.get("mode") == "code":
+            # Bad link format vs. fetch failure (private/missing/too large):
+            # the parent turns these into accurate user messages.
+            kind = "fetch_failed" if ("could not be fetched" in str(exc) or "too large" in str(exc)) else "invalid_repo"
+        else:
+            kind = "invalid_target"
         print(json.dumps({kind: True}))
         return 0
     except (OSError, RuntimeError, KeyError, TypeError) as exc:

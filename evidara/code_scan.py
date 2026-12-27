@@ -95,7 +95,7 @@ def clone(owner: str, repo: str, destination: Path) -> None:
         "--config", "core.symlinks=false",
         "--config", "core.fsmonitor=false",
         "--config", "submodule.recurse=false",
-        "--config", "protocol.allow=https",
+        "--config", "protocol.https.allow=always",
         "--", f"https://github.com/{owner}/{repo}.git",
         str(destination / "repo"),
     ]
@@ -104,7 +104,7 @@ def clone(owner: str, repo: str, destination: Path) -> None:
                                    stderr=subprocess.DEVNULL, start_new_session=True)
     except OSError as exc:
         log.warning("git clone launch failed error_type=%s", type(exc).__name__)
-        raise ValueError("The repository could not be fetched. It may be private, missing or too large.") from exc
+        raise ValueError("This repository could not be fetched. It may be private, deleted, renamed or too large. Evidara scans public repositories only — make it public and try again.") from exc
     deadline = time.monotonic() + 60
     quota = MAX_REPO_BYTES + 16 * 1024 * 1024  # checkout plus .git overhead slack
     try:
@@ -119,15 +119,15 @@ def clone(owner: str, repo: str, destination: Path) -> None:
                 process.kill()
             process.wait()
             log.warning("git clone stopped code=%s", "timeout_or_quota")
-            raise ValueError("The repository could not be fetched. It may be private, missing or too large.")
+            raise ValueError("This repository could not be fetched. It may be private, deleted, renamed or too large. Evidara scans public repositories only — make it public and try again.")
         if process.returncode:
             log.warning("git clone failed stage=clone exit=%s", process.returncode)
-            raise ValueError("The repository could not be fetched. It may be private, missing or too large.")
+            raise ValueError("This repository could not be fetched. It may be private, deleted, renamed or too large. Evidara scans public repositories only — make it public and try again.")
     except ValueError:
         raise
     except OSError as exc:
         log.warning("git clone failed error_type=%s", type(exc).__name__)
-        raise ValueError("The repository could not be fetched. It may be private, missing or too large.") from exc
+        raise ValueError("This repository could not be fetched. It may be private, deleted, renamed or too large. Evidara scans public repositories only — make it public and try again.") from exc
 
 def _files(root: Path):
     total = count = 0

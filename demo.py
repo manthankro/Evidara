@@ -5,15 +5,26 @@
 Scan any address (for example demo.example) to get a sample report. The report starts locked; run
     python -m evidara.unlock REPORT_ID
 in another terminal with the same secret to see the paid view (the secret and command are printed below).
+
+Real mode (no sample data, no monkeypatching — the production app with only the
+preview-embedding header relaxation, a temporary database, and no paywall):
+
+    python demo.py --real
 """
 
 import os
+import sys
 import tempfile
+
+REAL = "--real" in sys.argv
 
 SECRET = "demo-secret-demo-secret"
 os.environ["EVIDARA_DATA_DIR"] = tempfile.mkdtemp(prefix="evidara-demo-")
-os.environ["EVIDARA_UNLOCK_SECRET"] = SECRET
-os.environ.setdefault("EVIDARA_BOOKING_EMAIL", "hello@example.com")
+if REAL:
+    os.environ.pop("EVIDARA_UNLOCK_SECRET", None)  # real mode: no paywall, full reports
+else:
+    os.environ["EVIDARA_UNLOCK_SECRET"] = SECRET
+    os.environ.setdefault("EVIDARA_BOOKING_EMAIL", "hello@example.com")
 os.environ["EVIDARA_MAX_SCANS_PER_HOUR"] = "500"
 
 import uvicorn
@@ -86,9 +97,11 @@ def _demo_code_scan(url: str):
     return domain or "github.com/demo/app", _sample_for(url, code=True)
 
 
-checks.public_addresses = lambda host: ["93.184.216.34"]
-main.run_checks = lambda url, *args, **kwargs: _sample_for(str(url))
-main.scan_repository = _demo_code_scan
+if not REAL:
+    checks.public_addresses = lambda host: ["93.184.216.34"]
+if not REAL:
+    main.run_checks = lambda url, *args, **kwargs: _sample_for(str(url))
+    main.scan_repository = _demo_code_scan
 
 
 def _allow_preview_embedding(app):
@@ -123,7 +136,11 @@ def _allow_preview_embedding(app):
 main.app = _allow_preview_embedding(main.app)
 
 if __name__ == "__main__":
-    print("\nEvidara DEMO MODE: sample findings only, nothing real is scanned.")
+    if REAL:
+        print("\nEvidara REAL MODE: live scans, no sample data. Private repositories cannot be scanned (public only).")
+    else:
+        print("\nEvidara DEMO MODE: sample findings only, nothing real is scanned.")
     print("Open http://127.0.0.1:8000")
-    print(f"To unlock a report: set EVIDARA_UNLOCK_SECRET={SECRET}  then  python -m evidara.unlock REPORT_ID\n")
+    if not REAL:
+        print(f"To unlock a report: set EVIDARA_UNLOCK_SECRET={SECRET}  then  python -m evidara.unlock REPORT_ID\n")
     uvicorn.run(main.app, host=os.environ.get("EVIDARA_DEMO_HOST", "127.0.0.1"), port=8000, log_level="warning")
