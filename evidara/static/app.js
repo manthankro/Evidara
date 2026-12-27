@@ -10,8 +10,9 @@ let bookingVersion = 0;
 let unlockCode = null;
 let toastTimer = null;
 let currentAnalysis = null;
+let currentReportId = null;
 
-/* ---------- UI language (chrome strings; findings stay in English) ---------- */
+/* ---------- UI language (chrome + report view; findings arrive localized from the server) ---------- */
 const STRINGS = {
   en: {
     nav_how: "How it works", nav_checks: "What we check", nav_scan: "Free scan",
@@ -38,6 +39,36 @@ const STRINGS = {
     feat_web_t: "Web protections", feat_cert_t: "Certificates and email", feat_secrets_t: "Secrets and code",
     feat_deep_t: "Deep checks for owners", privacy_t: "Your permission. Your report.",
     privacy_p: "We scan only after you confirm authorization. We store findings and consent time, not passwords or page contents. Anyone with the unique link can read a report for 90 days, then it is deleted automatically. You can also delete a report early with the Delete report button.",
+    enter_site: "Enter your website address, for example yourbusiness.in.",
+    checking_site: "Checking public settings. This usually takes under a minute…",
+    enter_repo: "Enter your GitHub repository, for example github.com/you/your-app.",
+    checking_code: "Fetching and checking the code. This can take a minute…",
+    enter_site_first: "Enter your website address above first.",
+    proof_unavailable: "Proof steps are unavailable.",
+    proof_option1: "Option 1: add a DNS {type} record named {name} with the value {value}",
+    proof_option2: "Option 2: publish a text file at {path} containing only {content}",
+    proof_network: "We could not reach Evidara.",
+    what_to_do: "What to do", best_contact: "Best next contact", next_contact: "Next contact",
+    locked_word: "Locked", confidence_word: "confidence", scanned_word: "Scanned", expires_word: "Link expires",
+    grade_word: "Grade", provisional_word: "Provisional grade", no_findings: "No findings",
+    finding_word: "finding", findings_word: "findings", risk_word: "risk",
+    empty_state: "No findings were returned. Keep your website and email settings under review.",
+    coverage_partial: "Partial results: one or more checks could not complete. The score only reflects observed findings; unavailable checks are not passes.",
+    coverage_complete: "Selected checks completed. A high score does not establish that the site is secure.",
+    not_fully_checked: "Not fully checked",
+    report_ready: "Your report is ready.", err_network: "We could not reach Evidara. Check your connection and try again.",
+    err_scan_failed: "The scan could not be completed. Check the address and try again.",
+    err_scan_timeout: "The scan is taking longer than expected. Please try again.",
+    err_report_load: "The report could not be loaded.",
+    err_consent_first: "Please confirm you have permission before scanning.",
+    err_storage: "Report storage is temporarily unavailable. Please try again later.",
+    err_report_missing: "This report could not be found or has expired. Check the link or return to the home page.",
+    delete_confirm: "Delete this report permanently? This cannot be undone.", deleted_toast: "Report deleted",
+    unlock_first_toast: "Unlock this report before deleting it.",
+    not_found_toast: "Report not found — it may already be deleted or expired.",
+    delete_failed: "The report could not be deleted. Try again later.", link_copied: "Report link copied",
+    copy_unavailable: "Copy was unavailable in this browser",
+    unlock_invalid: "That code did not match this report.", unlock_too_many: "Too many wrong attempts. Please try again later.",
     checking: "Checking…",
   },
   hi: {
@@ -65,6 +96,36 @@ const STRINGS = {
     feat_web_t: "वेब सुरक्षा", feat_cert_t: "प्रमाणपत्र और ईमेल", feat_secrets_t: "गुप्त कुंजियाँ और कोड",
     feat_deep_t: "मालिकों के लिए गहन जाँच", privacy_t: "आपकी अनुमति। आपकी रिपोर्ट।",
     privacy_p: "हम केवल आपकी पुष्टि के बाद स्कैन करते हैं। हम निष्कर्ष और सहमति का समय रखते हैं, पासवर्ड या पृष्ठ सामग्री नहीं। अद्वितीय लिंक रखने वाला कोई भी 90 दिनों तक रिपोर्ट पढ़ सकता है, फिर उसे स्वतः हटा दिया जाता है। आप Delete report बटन से रिपोर्ट पहले भी हटा सकते हैं।",
+    enter_site: "अपना वेबसाइट पता डालें, उदाहरण के लिए yourbusiness.in।",
+    checking_site: "सार्वजनिक सेटिंग्स जाँची जा रही हैं। इसमें आमतौर पर एक मिनट से कम समय लगता है…",
+    enter_repo: "अपनी GitHub रिपॉज़िटरी डालें, उदाहरण के लिए github.com/you/your-app।",
+    checking_code: "कोड डाउनलोड और जाँचा जा रहा है। इसमें एक मिनट लग सकता है…",
+    enter_site_first: "पहले ऊपर अपना वेबसाइट पता डालें।",
+    proof_unavailable: "प्रमाण चरण उपलब्ध नहीं हैं।",
+    proof_option1: "विकल्प 1: {name} नाम का DNS {type} रिकॉर्ड {value} मान के साथ जोड़ें",
+    proof_option2: "विकल्प 2: {path} पर केवल {content} वाली पाठ फ़ाइल प्रकाशित करें",
+    proof_network: "हम Evidara तक नहीं पहुँच सके।",
+    what_to_do: "क्या करें", best_contact: "अगला सर्वोत्तम संपर्क", next_contact: "अगला संपर्क",
+    locked_word: "लॉक", confidence_word: "विश्वास", scanned_word: "स्कैन किया गया", expires_word: "लिंक समाप्त",
+    grade_word: "ग्रेड", provisional_word: "अस्थायी ग्रेड", no_findings: "कोई निष्कर्ष नहीं",
+    finding_word: "निष्कर्ष", findings_word: "निष्कर्ष", risk_word: "जोखिम",
+    empty_state: "कोई निष्कर्ष नहीं लौटाया गया। अपनी वेबसाइट और ईमेल सेटिंग्स की समीक्षा करते रहें।",
+    coverage_partial: "आंशिक परिणाम: एक या अधिक जाँच पूरी नहीं हो सकीं। स्कोर केवल देखे गए निष्कर्षों को दर्शाता है; अनुपलब्ध जाँचें पास नहीं हैं।",
+    coverage_complete: "चुनी हुई जाँचें पूरी हुईं। उच्च स्कोर यह स्थापित नहीं करता कि साइट सुरक्षित है।",
+    not_fully_checked: "पूरी तरह जाँचा नहीं गया",
+    report_ready: "आपकी रिपोर्ट तैयार है।", err_network: "हम Evidara तक नहीं पहुँच सके। अपना कनेक्शन जाँचकर फिर प्रयास करें।",
+    err_scan_failed: "स्कैन पूरा नहीं हो सका। पता जाँचकर फिर प्रयास करें।",
+    err_scan_timeout: "स्कैन में अपेक्षा से अधिक समय लग रहा है। कृपया फिर प्रयास करें।",
+    err_report_load: "रिपोर्ट लोड नहीं हो सकी।",
+    err_consent_first: "स्कैन से पहले कृपया अनुमति की पुष्टि करें।",
+    err_storage: "रिपोर्ट भंडारण अस्थायी रूप से अनुपलब्ध है। बाद में फिर प्रयास करें।",
+    err_report_missing: "यह रिपोर्ट नहीं मिली या समाप्त हो गई है। लिंक जाँचें या होम पृष्ठ पर लौटें।",
+    delete_confirm: "क्या इस रिपोर्ट को स्थायी रूप से हटाएँ? यह वापस नहीं आएगी।", deleted_toast: "रिपोर्ट हटा दी गई",
+    unlock_first_toast: "हटाने से पहले रिपोर्ट अनलॉक करें।",
+    not_found_toast: "रिपोर्ट नहीं मिली — वह पहले ही हटाई जा चुकी हो सकती है या समाप्त हो गई हो।",
+    delete_failed: "रिपोर्ट हटाई नहीं जा सकी। बाद में फिर प्रयास करें।", link_copied: "रिपोर्ट लिंक कॉपी हुई",
+    copy_unavailable: "इस ब्राउज़र में कॉपी उपलब्ध नहीं थी",
+    unlock_invalid: "वह कोड इस रिपोर्ट से मेल नहीं खाता।", unlock_too_many: "बहुत अधिक गलत प्रयास। बाद में फिर प्रयास करें।",
     checking: "जाँच चल रही है…",
   },
   mr: {
@@ -92,12 +153,85 @@ const STRINGS = {
     feat_web_t: "वेब संरक्षण", feat_cert_t: "प्रमाणपत्रे आणि ईमेल", feat_secrets_t: "गुप्त की आणि कोड",
     feat_deep_t: "मालकांसाठी सखोल तपासण्या", privacy_t: "तुमची परवानगी. तुमचा अहवाल.",
     privacy_p: "आम्ही फक्त तुमच्या परवानगीनंतरच स्कॅन करतो. आम्ही निष्कर्ष आणि संमतीची वेळ ठेवतो, पासवर्ड किंवा पृष्ठ मजकूर नाही. अद्वितीय लिंक असलेला कोणीही 90 दिवस अहवाल वाचू शकतो, नंतर तो आपोआप हटवला जातो. Delete report बटणाने अहवाल लवकरही हटवू शकता.",
+    enter_site: "तुमचा वेबसाइट पत्ता घाला, उदाहरणार्थ yourbusiness.in.",
+    checking_site: "सार्वजनिक सेटिंग्ज तपासत आहोत. याला साधारणपणे एक मिनिटापेक्षा कमी वेळ लागतो…",
+    enter_repo: "तुमची GitHub रेपॉझिटरी घाला, उदाहरणार्थ github.com/you/your-app.",
+    checking_code: "कोड डाउनलोड आणि तपासत आहोत. याला एक मिनिट लागू शकतो…",
+    enter_site_first: "आधी वर तुमचा वेबसाइट पत्ता घाला.",
+    proof_unavailable: "पुराव्याच्या पायऱ्या उपलब्ध नाहीत.",
+    proof_option1: "पर्याय 1: {name} नावाची DNS {type} नोंद {value} मूल्यासह घाला",
+    proof_option2: "पर्याय 2: {path} वर फक्त {content} असलेली मजकूर फाईल प्रकाशित करा",
+    proof_network: "आम्हाला Evidara शी संपर्क साधता आला नाही.",
+    what_to_do: "काय करावे", best_contact: "पुढील सर्वोत्तम संपर्क", next_contact: "पुढील संपर्क",
+    locked_word: "लॉक", confidence_word: "खात्री", scanned_word: "स्कॅन केले", expires_word: "लिंक समाप्त",
+    grade_word: "ग्रेड", provisional_word: "तात्पुरता ग्रेड", no_findings: "कोणतेही निष्कर्ष नाहीत",
+    finding_word: "निष्कर्ष", findings_word: "निष्कर्ष", risk_word: "धोका",
+    empty_state: "कोणतेही निष्कर्ष परत आले नाहीत. तुमची वेबसाइट आणि ईमेल सेटिंग्ज तपासत रहा.",
+    coverage_partial: "अर्धवट निकाल: एक किंवा अधिक तपासण्या पूर्ण होऊ शकल्या नाहीत. स्कोअर फक्त दिसलेले निष्कर्ष दर्शवतो; अनुपलब्ध तपासण्या उत्तीर्ण नाहीत.",
+    coverage_complete: "निवडलेल्या तपासण्या पूर्ण झाल्या. उच्च स्कोअर साइट सुरक्षित आहे हे सिद्ध करत नाही.",
+    not_fully_checked: "पूर्ण तपासले नाही",
+    report_ready: "तुमचा अहवाल तयार आहे.", err_network: "आम्हाला Evidara शी संपर्क साधता आला नाही. तुमचे कनेक्शन तपासून पुन्हा प्रयत्न करा.",
+    err_scan_failed: "स्कॅन पूर्ण होऊ शकला नाही. पत्ता तपासून पुन्हा प्रयत्न करा.",
+    err_scan_timeout: "स्कॅनला अपेक्षेपेक्षा जास्त वेळ लागत आहे. कृपया पुन्हा प्रयत्न करा.",
+    err_report_load: "अहवाल लोड होऊ शकला नाही.",
+    err_consent_first: "स्कॅनपूर्वी कृपया परवानगीची पुष्टी करा.",
+    err_storage: "अहवाल साठवणूक तात्पुरती अनुपलब्ध आहे. नंतर पुन्हा प्रयत्न करा.",
+    err_report_missing: "हा अहवाल सापडला नाही किंवा त्याची मुदत संपली आहे. लिंक तपासा किंवा मुख्य पृष्ठावर परता.",
+    delete_confirm: "हा अहवाल कायमचा हटवायचा का? हे पूर्ववत होणार नाही.", deleted_toast: "अहवाल हटवला",
+    unlock_first_toast: "हटवण्यापूर्वी अहवाल अनलॉक करा.",
+    not_found_toast: "अहवाल सापडला नाही — तो आधीच हटवला गेला असू शकतो किंवा मुदत संपली असू शकते.",
+    delete_failed: "अहवाल हटवता आला नाही. नंतर पुन्हा प्रयत्न करा.", link_copied: "अहवाल लिंक कॉपी झाली",
+    copy_unavailable: "या ब्राउझरमध्ये कॉपी उपलब्ध नव्हती",
+    unlock_invalid: "तो कोड या अहवालाशी जुळत नाही.", unlock_too_many: "खूप चुकीचे प्रयत्न. नंतर पुन्हा प्रयत्न करा.",
     checking: "तपासणी सुरू आहे…",
   },
 };
 let uiLang = "en";
 try { uiLang = localStorage.getItem("evidara-lang") || "en"; } catch { /* private mode */ }
 function t(key) { return STRINGS[uiLang]?.[key] || STRINGS.en[key] || key; }
+const SEV_WORDS = {
+  en: { critical: "critical", high: "high", medium: "medium", low: "low", info: "info" },
+  hi: { critical: "गंभीर", high: "उच्च", medium: "मध्यम", low: "कमी", info: "जानकारी" },
+  mr: { critical: "गंभीर", high: "उच्च", medium: "मध्यम", low: "कमी", info: "माहिती" },
+};
+const CONF_WORDS = {
+  en: { high: "high", medium: "medium", low: "low", locked: "locked" },
+  hi: { high: "उच्च", medium: "मध्यम", low: "कमी", locked: "लॉक" },
+  mr: { high: "उच्च", medium: "मध्यम", low: "कमी", locked: "लॉक" },
+};
+const EFFORT_WORDS = {
+  hi: {
+    "Quick fix (usually under an hour)": "त्वरित सुधार (आमतौर पर एक घंटे से कम)",
+    "Quick fix (DNS change)": "त्वरित सुधार (DNS बदलाव)",
+    "Urgent: act today": "तत्काल: आज ही कार्रवाई करें",
+    "Moderate (update and test)": "मध्यम (अपडेट और परीक्षण)",
+    "Needs a developer (review the code)": "डेवलपर आवश्यक (कोड समीक्षा)",
+    "Moderate (needs review)": "मध्यम (समीक्षा आवश्यक)",
+  },
+  mr: {
+    "Quick fix (usually under an hour)": "झटपट दुरुस्ती (साधारणपणे एका तासापेक्षा कमी)",
+    "Quick fix (DNS change)": "झटपट दुरुस्ती (DNS बदल)",
+    "Urgent: act today": "तातडीचे: आजच कारवाई करा",
+    "Moderate (update and test)": "मध्यम (अपडेट आणि चाचणी)",
+    "Needs a developer (review the code)": "विकासक आवश्यक (कोड तपासणी)",
+    "Moderate (needs review)": "मध्यम (तपासणी आवश्यक)",
+  },
+};
+function sevWord(sev) { return SEV_WORDS[uiLang]?.[sev] || sev; }
+function confWord(conf) { return CONF_WORDS[uiLang]?.[conf] || conf; }
+function effortWord(text) { return EFFORT_WORDS[uiLang]?.[text] || text; }
+function localeTag() { return uiLang === "hi" ? "hi-IN" : uiLang === "mr" ? "mr-IN" : "en"; }
+function unlockText(report) {
+  if (uiLang === "hi") {
+    return `आप शीर्ष ${report.free_issue_count} समस्याएँ पूरी तरह देख सकते हैं। ${report.locked_count} और निष्कर्ष लॉक हैं। पूरी ऑडिट बुक करें, फिर हमारा भेजा कोड डालें।`;
+  }
+  if (uiLang === "mr") {
+    return `तुम्ही शीर्ष ${report.free_issue_count} समस्या पूर्णपणे पाहू शकता. आणखी ${report.locked_count} निष्कर्ष लॉक आहेत. पूर्ण ऑडिट बुक करा, मग आम्ही पाठवलेला कोड घाला.`;
+  }
+  const issues = report.free_issue_count === 1 ? "issue" : "issues";
+  const findings = report.locked_count === 1 ? "finding is" : "findings are";
+  return `You can see the top ${report.free_issue_count} ${issues} in full. ${report.locked_count} more ${findings} locked. Book the full audit, then enter the code we send you.`;
+}
 function applyLang(lang) {
   uiLang = STRINGS[lang] ? lang : "en";
   document.documentElement.lang = uiLang;
@@ -106,6 +240,15 @@ function applyLang(lang) {
   if (picker) picker.value = uiLang;
   try { localStorage.setItem("evidara-lang", uiLang); } catch { /* private mode */ }
   if (currentAnalysis) renderAnalysis(currentAnalysis);
+  // Re-fetch the open report so finding titles/explanations/fixes switch language too.
+  if (currentReportId && reportSection && !reportSection.hidden) {
+    const reportId = currentReportId;
+    const version = ++reportLoadVersion;
+    fetch(`/api/scans/${encodeURIComponent(reportId)}?lang=${encodeURIComponent(uiLang)}`)
+      .then((response) => (response.ok ? response.json() : null))
+      .then((report) => { if (report && version === reportLoadVersion) renderReport(report, false); })
+      .catch(() => { /* keep the current-language report on screen */ });
+  }
 }
 
 function el(tag, className, text) {
@@ -154,13 +297,13 @@ tabs.forEach((tab, index) => {
 function renderFinding(item) {
   const card = el("article", `finding ${item.severity}${item.locked ? " is-locked" : ""}`);
   const chips = el("div", "chips");
-  chips.append(chip(item.severity, item.severity));
-  chips.append(item.locked ? chip("Locked", "locked") : chip(`${item.confidence} confidence`, "proof"));
+  chips.append(chip(sevWord(item.severity), item.severity));
+  chips.append(item.locked ? chip(t("locked_word"), "locked") : chip(`${confWord(item.confidence)} ${t("confidence_word")}`, "proof"));
   card.append(chips, el("h4", "", item.title), el("p", "", item.explanation));
   if (!item.locked) {
     const fix = el("div", "fix");
-    fix.append(el("strong", "", "What to do"), el("span", "", item.fix));
-    card.append(fix, el("p", "owner", `Best next contact: ${item.owner}`));
+    fix.append(el("strong", "", t("what_to_do")), el("span", "", item.fix));
+    card.append(fix, el("p", "owner", `${t("best_contact")}: ${item.owner}`));
   }
   return card;
 }
@@ -173,7 +316,7 @@ function renderAnalysis(analysis) {
   const lang = $("#analyst-lang");
   const risk = $("#risk-badge");
   risk.className = `risk ${analysis.risk_level}`;
-  risk.textContent = `${analysis.risk_level} risk`;
+  risk.textContent = `${sevWord(analysis.risk_level)} ${t("risk_word")}`;
   const draw = () => {
     const suffix = lang.value === "hi" ? "hi" : lang.value === "mr" ? "mr" : "en";
     $("#analyst-headline").textContent = analysis[`headline_${suffix}`] || analysis.headline_en;
@@ -186,12 +329,12 @@ function renderAnalysis(analysis) {
     const item = el("li");
     const body = el("div");
     const chips = el("div", "chips");
-    chips.append(chip(step.severity, step.severity), chip(`${step.confidence} confidence`, "proof"), chip(step.effort, "info"));
-    body.append(el("strong", "", step.title), chips, el("p", "owner", `Next contact: ${step.owner}`));
+    chips.append(chip(sevWord(step.severity), step.severity), chip(`${confWord(step.confidence)} ${t("confidence_word")}`, "proof"), chip(effortWord(step.effort), "info"));
+    body.append(el("strong", "", step.title), chips, el("p", "owner", `${t("next_contact")}: ${step.owner}`));
     item.append(el("span", "rank", String(step.rank)), body);
     return item;
   }));
-  $("#analyst-notes").textContent = [...analysis.coverage.notes.map((note) => `Not fully checked: ${note.replace(/\.$/, "")}.`), ...analysis.limits].join(" ");
+  $("#analyst-notes").textContent = [...analysis.coverage.notes.map((note) => `${t("not_fully_checked")}: ${note.replace(/\.$/, "")}.`), ...analysis.limits].join(" ");
 }
 
 async function showBooking(domain, report) {
@@ -208,31 +351,51 @@ async function showBooking(domain, report) {
   } catch { /* The report still works without booking. */ }
 }
 
-function renderReport(report) {
+function animateScore(target) {
+  const number = $("#score");
+  const ring = $("#score-ring");
+  if (reduceMotion) {
+    number.textContent = String(target);
+    ring.style.setProperty("--pct", String(target));
+    return;
+  }
+  const started = performance.now();
+  const tick = (now) => {
+    const progress = Math.min(1, (now - started) / 700);
+    const eased = 1 - (1 - progress) ** 3;
+    const value = Math.round(target * eased);
+    number.textContent = String(value);
+    ring.style.setProperty("--pct", String(value));
+    if (progress < 1) requestAnimationFrame(tick);
+  };
+  requestAnimationFrame(tick);
+}
+
+function renderReport(report, scroll = true) {
+  currentReportId = report.id;
   reportError.hidden = true;
-  document.title = `${report.domain} report — Evidara`;
+  document.title = `${report.domain} — Evidara`;
   $("#report-title").textContent = report.domain;
-  $("#report-meta").textContent = `Scanned ${new Date(report.created_at).toLocaleString()} · Link expires ${new Date(report.expires_at).toLocaleDateString()}`;
+  $("#report-meta").textContent = `${t("scanned_word")} ${new Date(report.created_at).toLocaleString(localeTag())} · ${t("expires_word")} ${new Date(report.expires_at).toLocaleDateString(localeTag())}`;
   const incomplete = report.partial ?? report.analysis?.coverage?.partial ?? false;
-  $("#score").textContent = report.score;
-  $("#grade-label").textContent = `${incomplete ? "Provisional grade" : "Grade"} ${report.grade}`;
+  animateScore(report.score);
+  $("#grade-label").textContent = `${incomplete ? t("provisional_word") : t("grade_word")} ${report.grade}`;
   const ring = $("#score-ring");
   ring.dataset.grade = String(report.grade).toLowerCase();
-  ring.style.setProperty("--pct", String(report.score));
   const count = report.findings.length;
-  $("#finding-count").textContent = count === 0 ? "No findings" : `${count} finding${count === 1 ? "" : "s"}`;
+  $("#finding-count").textContent = count === 0 ? t("no_findings") : `${count} ${count === 1 ? t("finding_word") : t("findings_word")}`;
 
   // Downloads rely on the HttpOnly unlock cookie (no secret in the URL).
-  $("#export-link").href = `/api/scans/${report.id}/export.json`;
-  $("#pdf-link").href = `/api/scans/${report.id}/export.pdf`;
+  $("#export-link").href = `/api/scans/${encodeURIComponent(report.id)}/export.json?lang=${encodeURIComponent(uiLang)}`;
+  $("#pdf-link").href = `/api/scans/${encodeURIComponent(report.id)}/export.pdf?lang=${encodeURIComponent(uiLang)}`;
   $("#export-link").hidden = Boolean(report.locked);
   $("#pdf-link").hidden = Boolean(report.locked);
 
   const unlock = $("#unlock-box");
   unlock.hidden = !report.locked;
   if (report.locked) {
-    $("#unlock-text").textContent = `You can see the top ${report.free_issue_count} issues in full. ${report.locked_count} more finding${report.locked_count === 1 ? " is" : "s are"} locked. Book the full audit, then enter the code we send you.`;
-    say($("#unlock-error"), report.unlock_invalid ? "That code did not match this report." : "", true);
+    $("#unlock-text").textContent = unlockText(report);
+    say($("#unlock-error"), report.unlock_invalid ? t("unlock_invalid") : "", true);
     $("#unlock-form").onsubmit = async (event) => {
       event.preventDefault();
       const code = $("#unlock-code").value.trim();
@@ -245,19 +408,15 @@ function renderReport(report) {
           unlockCode = null;
           location.hash = `report=${report.id}`;
         } else {
-          say($("#unlock-error"), response.status === 429
-            ? "Too many wrong attempts. Please try again later."
-            : "That code did not match this report.", true);
+          say($("#unlock-error"), response.status === 429 ? t("unlock_too_many") : t("unlock_invalid"), true);
         }
       } catch {
-        say($("#unlock-error"), "We could not reach Evidara. Check your connection and try again.", true);
+        say($("#unlock-error"), t("err_network"), true);
       }
     };
   }
 
-  $("#coverage-note").textContent = incomplete
-    ? "Partial results: one or more checks could not complete. The score only reflects observed findings; unavailable checks are not passes."
-    : "Selected checks completed. A high score does not establish that the site is secure.";
+  $("#coverage-note").textContent = incomplete ? t("coverage_partial") : t("coverage_complete");
 
   const filter = $("#severity-filter");
   filter.value = "all";
@@ -268,36 +427,37 @@ function renderReport(report) {
         : card.classList.contains(filter.value));
     });
   };
-  findingsRoot.replaceChildren(...(count ? report.findings.map(renderFinding) : [el("p", "empty-state", "No findings were returned. Keep your website and email settings under review.")]));
+  findingsRoot.replaceChildren(...(count ? report.findings.map(renderFinding) : [el("p", "empty-state", t("empty_state"))]));
 
   $("#print-report").onclick = () => window.print();
   $("#delete-report").onclick = async () => {
-    if (!window.confirm("Delete this report permanently? This cannot be undone.")) return;
+    if (!window.confirm(t("delete_confirm"))) return;
     try {
       const response = await fetch(`/api/scans/${encodeURIComponent(report.id)}`, { method: "DELETE" });
       if (response.status === 204) {
+        currentReportId = null;
         reportSection.hidden = true;
         history.replaceState(null, "", "/");
-        toast("Report deleted");
+        toast(t("deleted_toast"));
       } else if (response.status === 402) {
-        toast("Unlock this report before deleting it.");
+        toast(t("unlock_first_toast"));
       } else if (response.status === 404) {
-        toast("Report not found — it may already be deleted or expired.");
+        toast(t("not_found_toast"));
       } else {
-        toast("The report could not be deleted. Try again later.");
+        toast(t("delete_failed"));
       }
-    } catch { toast("We could not reach Evidara. Check your connection and try again."); }
+    } catch { toast(t("err_network")); }
   };
   $("#copy-link").onclick = async () => {
-    try { await navigator.clipboard.writeText(`${location.origin}/#report=${report.id}`); toast("Report link copied"); }
-    catch { toast("Copy was unavailable in this browser"); }
+    try { await navigator.clipboard.writeText(`${location.origin}/#report=${report.id}`); toast(t("link_copied")); }
+    catch { toast(t("copy_unavailable")); }
   };
   reportSection.hidden = false;
   showBooking(report.domain, report);
   renderAnalysis(report.analysis);
   history.replaceState(null, "", `/#report=${report.id}`);
-  reportSection.scrollIntoView({ behavior: reduceMotion ? "auto" : "smooth", block: "start" });
-  $("#report-title").focus({ preventScroll: true });
+  if (scroll) reportSection.scrollIntoView({ behavior: reduceMotion ? "auto" : "smooth", block: "start" });
+  if (scroll) $("#report-title").focus({ preventScroll: true });
 }
 
 function showReportError(text) {
@@ -317,15 +477,15 @@ async function pollScanJob(jobId, version, note) {
     if (!response.ok) throw new Error("The scan could not be tracked. Please try again.");
     const job = await response.json();
     if (job.status === "done" && job.report_id) {
-      const reportResponse = await fetch(`/api/scans/${encodeURIComponent(job.report_id)}`);
+      const reportResponse = await fetch(`/api/scans/${encodeURIComponent(job.report_id)}?lang=${encodeURIComponent(uiLang)}`);
       const report = await reportResponse.json().catch(() => ({}));
-      if (!reportResponse.ok) throw new Error(typeof report.detail === "string" ? report.detail : "The report could not be loaded.");
+      if (!reportResponse.ok) throw new Error(typeof report.detail === "string" ? report.detail : t("err_report_load"));
       return report;
     }
-    if (job.status === "failed") throw new Error(job.error || "The scan could not be completed.");
+    if (job.status === "failed") throw new Error(job.error || t("err_scan_failed"));
     say(note, `${t("checking")} ${Math.round((Date.now() - startedAt) / 1000)}s`);
   }
-  throw new Error("The scan is taking longer than expected. Please try again.");
+  throw new Error(t("err_scan_timeout"));
 }
 
 async function runScan({ endpoint, body, button, idle, note, asyncJob = false }) {
@@ -334,21 +494,21 @@ async function runScan({ endpoint, body, button, idle, note, asyncJob = false })
   button.setAttribute("aria-busy", "true");
   button.replaceChildren(el("span", "spinner"), document.createTextNode(` ${t("checking")}`));
   try {
-    const response = await fetch(endpoint, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    const response = await fetch(endpoint, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ lang: uiLang, ...body }) });
     let payload = {};
     try { payload = await response.json(); } catch { /* Use the generic message below. */ }
     if (version !== reportLoadVersion) return; // superseded by a newer navigation/scan
-    if (!response.ok) throw new Error(typeof payload.detail === "string" ? payload.detail : "The scan could not be completed. Check the address and try again.");
+    if (!response.ok) throw new Error(typeof payload.detail === "string" ? payload.detail : t("err_scan_failed"));
     if (asyncJob && response.status === 202 && payload.job_id) {
       payload = await pollScanJob(payload.job_id, version, note);
       if (payload === null) return; // superseded by a newer navigation/scan
     }
-    say(note, "Your report is ready.");
+    say(note, t("report_ready"));
     unlockCode = null;
     renderReport(payload);
   } catch (error) {
     if (version === reportLoadVersion) {
-      say(note, error instanceof TypeError ? "We could not reach Evidara. Check your connection and try again." : error.message, true);
+      say(note, error instanceof TypeError ? t("err_network") : error.message, true);
     }
   } finally {
     button.disabled = false;
@@ -360,7 +520,7 @@ async function runScan({ endpoint, body, button, idle, note, asyncJob = false })
 
 function needConsent(checkbox, note) {
   if (checkbox.checked) return false;
-  say(note, "Please confirm you have permission before scanning.", true);
+  say(note, t("err_consent_first"), true);
   checkbox.focus();
   return true;
 }
@@ -370,9 +530,9 @@ siteForm.addEventListener("submit", (event) => {
   event.preventDefault();
   const note = $("#form-message");
   const address = siteForm.url.value.trim();
-  if (!address) { say(note, "Enter your website address, for example yourbusiness.in.", true); siteForm.url.focus(); return; }
+  if (!address) { say(note, t("enter_site"), true); siteForm.url.focus(); return; }
   if (needConsent($("#consent"), note)) return;
-  say(note, "Checking public settings. This usually takes under a minute…");
+  say(note, t("checking_site"));
   runScan({ endpoint: "/api/scans/async", body: { url: address, consent: true, deep: $("#deep").checked }, button: $("#submit-button"), idle: t("scan_submit"), note, asyncJob: true });
 });
 
@@ -381,25 +541,25 @@ codeForm.addEventListener("submit", (event) => {
   event.preventDefault();
   const note = $("#code-message");
   let address = $("#repo-url").value.trim();
-  if (!address) { say(note, "Enter your GitHub repository, for example github.com/you/your-app.", true); $("#repo-url").focus(); return; }
+  if (!address) { say(note, t("enter_repo"), true); $("#repo-url").focus(); return; }
   if (/^(www\.)?github\.com\//i.test(address)) address = `https://${address}`;
   if (needConsent($("#code-consent"), note)) return;
-  say(note, "Fetching and checking the code. This can take a minute…");
-  runScan({ endpoint: "/api/code-scans", body: { repo_url: address, consent: true }, button: $("#code-button"), idle: t("code_submit"), note });
+  say(note, t("checking_code"));
+  runScan({ endpoint: "/api/code-scans/async", body: { repo_url: address, consent: true }, button: $("#code-button"), idle: t("code_submit"), note, asyncJob: true });
 });
 
 $("#proof-button").addEventListener("click", async () => {
   const box = $("#proof-steps");
   box.replaceChildren();
   const address = siteForm.url.value.trim();
-  if (!address) { box.append(el("p", "", "Enter your website address above first.")); return; }
+  if (!address) { box.append(el("p", "", t("enter_site_first"))); return; }
   try {
     const response = await fetch("/api/verification", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ url: address, consent: true }) });
     const data = await response.json();
-    if (!response.ok) { box.append(el("p", "", typeof data.detail === "string" ? data.detail : "Proof steps are unavailable.")); return; }
-    box.append(el("p", "", `Option 1: add a DNS ${data.dns_type} record named ${data.dns_name} with the value ${data.dns_value}`),
-               el("p", "", `Option 2: publish a text file at ${data.file_path} containing only ${data.file_content}`));
-  } catch { box.append(el("p", "", "We could not reach Evidara.")); }
+    if (!response.ok) { box.append(el("p", "", typeof data.detail === "string" ? data.detail : t("proof_unavailable"))); return; }
+    box.append(el("p", "", t("proof_option1").replace("{type}", data.dns_type).replace("{name}", data.dns_name).replace("{value}", data.dns_value)),
+               el("p", "", t("proof_option2").replace("{path}", data.file_path).replace("{content}", data.file_content)));
+  } catch { box.append(el("p", "", t("proof_network"))); }
 });
 
 /* ---------- open a report from its link ---------- */
@@ -412,12 +572,12 @@ async function loadReportFromHash() {
   reportSection.hidden = true;
   reportError.hidden = true;
   try {
-    const response = await fetch(`/api/scans/${encodeURIComponent(reportId)}${unlockCode ? `?unlock=${encodeURIComponent(unlockCode)}` : ""}`);
+    const query = new URLSearchParams({ lang: uiLang });
+    if (unlockCode) query.set("unlock", unlockCode);
+    const response = await fetch(`/api/scans/${encodeURIComponent(reportId)}?${query}`);
     if (version !== reportLoadVersion) return;
     if (!response.ok) {
-      showReportError(response.status === 503
-        ? "Report storage is temporarily unavailable. Please try again later."
-        : "This report could not be found or has expired. Check the link or return to the home page.");
+      showReportError(response.status === 503 ? t("err_storage") : t("err_report_missing"));
       return;
     }
     const report = await response.json();
@@ -436,7 +596,7 @@ async function loadReportFromHash() {
     }
     renderReport(report);
   } catch {
-    if (version === reportLoadVersion) showReportError("We could not reach Evidara. Check your connection and try again.");
+    if (version === reportLoadVersion) showReportError(t("err_network"));
   }
 }
 /* Hide the API-docs footer link when docs are disabled on this deployment. */

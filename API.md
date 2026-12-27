@@ -208,7 +208,15 @@ Body as for `/api/scans`. Returns DNS and file ownership-proof instructions with
 
 ## POST /api/code-scans
 
-Body `{"repo_url": "https://github.com/owner/repo", "consent": true}`. Returns a report in the same shape as `/api/scans` with `Cache-Control: no-store`; `domain` is `github.com/owner/repo` and `url` is canonicalized to `https://github.com/owner/repo`. Clones the public GitHub repository temporarily and sends pinned package names/versions to `https://api.osv.dev/v1/querybatch` for advisory lookup. Private or oversized repositories return 422.
+Body `{"repo_url": "https://github.com/owner/repo", "consent": true}`. Returns a report in the same shape as `/api/scans` with `Cache-Control: no-store`; `domain` is `github.com/owner/repo` and `url` is canonicalized to `https://github.com/owner/repo`. Clones the public GitHub repository temporarily and sends pinned package names/versions to `https://api.osv.dev/v1/querybatch` for advisory lookup. Private or oversized repositories return 422. Large scans can take over a minute; prefer the async variant below.
+
+### `POST /api/code-scans/async`
+
+Queues the same repository scan (identical consent, rate-limit and capacity rules). **202 response:** `{"job_id": "...", "status": "queued"}`. Poll `GET /api/scan-jobs/{job_id}`; on `done`, fetch the report with `GET /api/scans/{report_id}`.
+
+## Report language (`lang`)
+
+Scan requests accept an optional `"lang": "en" | "hi" | "mr"` (default `en`), and report reads/exports accept `?lang=hi|mr`. For Hindi/Marathi, finding titles, explanations and fixes — plus the analyst `fix_first` titles — are returned translated, with evidence details (file lists, counts, package and cipher names) preserved. Reports are stored in English; translation happens on read, so the same report link works in all three languages. Locked findings stay locked in every language.
 
 ## Report `analysis` field
 

@@ -190,21 +190,26 @@ def scan_files(root: Path) -> list[dict]:
     findings = []
     for key, where in hits.items():
         where = sorted(set(where))
+        occurrences = len(where)
         if key == "committed_env":
             findings.append(finding("committed_env_file", "critical", "An .env file is committed to the repository",
                 "Environment files usually hold passwords and keys, and stay in the git history. " + _where(where),
                 "Remove it, add it to .gitignore, and replace every secret it contained.", "Developer", "high"))
+            findings[-1]["occurrences"] = occurrences
         elif key.startswith("secret:"):
             findings.append(finding("code_secret_" + key[7:].lower().replace(" ", "_"), "critical",
                 f"Possible {key[7:]} in the code", "Text matching this secret format is in the repository. The value was not stored. " + _where(where),
                 "If it is real, revoke and replace it, then load it from server-side settings.", "Developer", "medium"))
+            findings[-1]["occurrences"] = occurrences
         elif key == "hardcoded_secret":
             findings.append(finding("code_hardcoded_secret", "medium", "A password or key appears to be written in the code",
                 "A secret-like name is assigned a fixed value. It may be a test value. " + _where(where),
                 "Move real secrets to environment settings and rotate any that were exposed.", "Developer", "low"))
+            findings[-1]["occurrences"] = occurrences
         else:
             rule = next(r for r in RULES if r[0] == key)
             findings.append(finding(key, rule[1], rule[3], rule[6] + " " + _where(where), rule[7], "Developer", rule[2]))
+            findings[-1]["occurrences"] = occurrences
     return findings
 
 
@@ -319,6 +324,7 @@ def dependency_findings(root: Path, client: httpx.Client | None = None) -> list[
         extra = len(vulnerable) - 15
         vulnerable = [*vulnerable[:15], finding("vulnerable_dependency_more", "info", f"{extra} more vulnerable packages",
                     "Only the first 15 are listed.", "Run a dependency audit locally for the full list.", "Developer", "high")]
+        vulnerable[-1]["occurrences"] = extra
     return others + vulnerable
 
 def scan_repository(url: str) -> tuple[str, list[dict]]:

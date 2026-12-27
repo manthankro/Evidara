@@ -2,12 +2,20 @@
 
 Entries describe repository work, not published releases or production deployments.
 
+## 2026-12-27 — full report localization, async code scans, occurrence-aware scoring
+
+- Finding titles, explanations and fixes are now available in Hindi and Marathi (`evidara/i18n.py`), not just the UI chrome and analyst summary. Scan requests accept `lang`, and `GET /api/scans/{id}` plus both exports accept `?lang=hi|mr`; reports stay stored in English and translate on read. Switching the language picker with a report open re-renders it immediately. Evidence specifics (file locations, counts, package/cipher names) are preserved in the translated text.
+- Code scans can run asynchronously (`POST /api/code-scans/async`, same job polling as website scans), so the page no longer blocks for up to two minutes; the UI shows live elapsed seconds.
+- Code-scan scores now account for how often a risky pattern occurs (`occurrences`, capped bonus per finding) and count vulnerable packages beyond the 15 listed, so different repositories no longer collapse onto identical scores. Website scoring is unchanged.
+- Demo mode samples now vary deterministically per target instead of returning one identical sample report for every address.
+- Report view strings (severity/confidence chips, meta line with localized dates, toasts, errors, unlock text) are localized; the score ring animates (respecting reduced-motion).
+
 ## 2026-12-27 — audit follow-up: async jobs, privacy, i18n, accuracy depth
 
 - Async website scans (`POST /api/scans/async` + `GET /api/scan-jobs/{id}` polling) with elapsed-time progress in the UI; the synchronous endpoint is unchanged for compatibility. Code scans remain synchronous.
 - Early report deletion (`DELETE /api/scans/{id}` + Delete button, unlock-gated when the paid tier is on), `python -m evidara backup` snapshots, `/metrics` counters and `X-Request-ID` correlation in logs.
 - Accuracy depth: COOP/COEP header checks, weak TLS cipher detection, CAA/MTA-STS/TLS-RPT presence, RFC 9116 `security.txt` Contact/Expires validation, generic hardcoded-credential detection in web bodies and config files, and OSV ecosystems for RubyGems, crates.io, Go and Maven.
-- Summaries and UI chrome now in English, Hindi and Marathi (finding texts remain English).
+- Summaries and UI chrome now in English, Hindi and Marathi (finding texts followed in the next entry).
 - CI/CD: coverage gate (75% of `evidara/`), clean mypy run, pip-audit (Pillow CVE-2026-137940 ignored until a fix ships), CodeQL, Trivy secret/image scans, Python 3.14 matrix, nightly badssl live-accuracy smoke, tag-driven releases, pre-commit hooks, and `vercel.json` disabling the legacy Vercel Git integration that failed every PR check.
 - Tests: 132 passed + 4 live-network smoke tests skipped outside nightly; browser collection covered with a fake Playwright (browser_scan coverage 38% -> 84%); `httpx2` adopted for the test client (Starlette deprecation resolved).
 

@@ -150,7 +150,16 @@ def _redact_findings(findings: list) -> list[dict]:
     Matched secret values are never present (labels only, by design).
     """
     fields = ("check_id", "severity", "title", "explanation", "fix", "owner", "confidence")
-    return [{key: item.get(key, "") for key in fields} for item in findings if isinstance(item, dict)]
+    redacted = []
+    for item in findings:
+        if not isinstance(item, dict):
+            continue
+        entry = {key: item.get(key, "") for key in fields}
+        occurrences = item.get("occurrences")
+        if isinstance(occurrences, int) and not isinstance(occurrences, bool) and occurrences > 0:
+            entry["occurrences"] = min(occurrences, 100000)
+        redacted.append(entry)
+    return redacted
 
 
 def _redact_output(payload: dict) -> str:

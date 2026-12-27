@@ -62,7 +62,7 @@ Consent is a self-attestation, not verified ownership. Only assess sites you own
 | CLI | Consent-first JSON output without database persistence | **Implemented** |
 | DPDP readiness | Educational guidance/checklist | **Planned; not implemented**; legal review required |
 | Monitoring and alerts | Scheduled checks, change detection, email/WhatsApp | **Planned; not started in code** |
-| Languages | Rule-based English, Hindi and Marathi priority summary; EN/HI/MR UI chrome | **Partial**; summaries and UI chrome implemented (needs native-speaker review), finding texts remain English |
+| Languages | English, Hindi and Marathi UI, summaries and finding texts (`?lang=hi|mr`, translated on read) | **Partial**; implemented with evidence details preserved (needs native-speaker review) |
 | Commercial workflows | Billing, reseller tools, optional hardening services | **Planned; not implemented or offered by this repository** |
 
 See [project status](PROJECT_STATUS.md) for launch gates and [release plan](docs/RELEASE_PLAN.md) for the founder-plan crosswalk.

@@ -32,6 +32,7 @@ from .config import ConfigError
 from .deep_checks import ownership_token, proof_instructions, verification_secret
 from .execution import ScanDeadlineExceeded, run_checks
 from .execution import run_code_scan as scan_repository
+from .i18n import localized_findings
 from .paywall import code_is_valid, lock, unlock_code, unlock_secret
 from .pdf_report import render_pdf
 from .scoring import score_findings
@@ -164,6 +165,7 @@ class ScanRequest(BaseModel):
     url: str = Field(min_length=3, max_length=2048)
     consent: StrictBool
     deep: StrictBool = False
+    lang: str | None = Field(default=None, max_length=8)
 
 
 @app.get("/")
@@ -179,6 +181,31 @@ def health() -> dict:
 class CodeScanRequest(BaseModel):
     repo_url: str = Field(min_length=10, max_length=300)
     consent: StrictBool
+    lang: str | None = Field(default=None, max_length=8)
+
+
+def _create_code_report(payload: CodeScanRequest) -> dict:
+    """Run a repository scan, save the report, and return its presented view."""
+    started = monotonic()
+    try:
+        domain, findings = scan_repository(payload.repo_url)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    except ScanDeadlineExceeded as exc:
+        raise HTTPException(504, "Code scan time budget exceeded. No report was saved. Try again later.") from exc
+    except RuntimeError as exc:
+        log.warning("code scan failed stage=execution error_type=%s request_id=%s", type(exc).__name__, _rid())
+        raise HTTPException(502, "The repository could not be scanned safely. Try again later.") from exc
+    score, grade = score_findings(findings)
+    now = datetime.now(UTC).isoformat()
+    report = {"id": str(uuid4()), "url": f"https://{domain}", "domain": domain, "created_at": now,
+              "consented_at": now, "disclosure_version": DISCLOSURE_VERSION, "score": score, "grade": grade,
+              "elapsed_ms": round((monotonic() - started) * 1000), "findings": findings}
+    try:
+        save_report(report)
+    except (sqlite3.Error, OSError) as exc:
+        raise HTTPException(503, "The report could not be saved. Please try again later.") from exc
+    return _present(report_expiry(report), payload.lang)
 
 
 @app.post("/api/code-scans")
@@ -191,27 +218,9 @@ def create_code_scan(payload: CodeScanRequest, request: Request) -> dict:
         _refund_rate_limit(client_ip)
         raise HTTPException(503, "Scan capacity is busy. Please try again later.", headers={"Retry-After": "5"})
     try:
-        started = monotonic()
-        try:
-            domain, findings = scan_repository(payload.repo_url)
-        except ValueError as exc:
-            raise HTTPException(422, str(exc)) from exc
-        except ScanDeadlineExceeded as exc:
-            raise HTTPException(504, "Code scan time budget exceeded. No report was saved. Try again later.") from exc
-        except RuntimeError as exc:
-            log.warning("code scan failed stage=execution error_type=%s request_id=%s", type(exc).__name__, _rid())
-            raise HTTPException(502, "The repository could not be scanned safely. Try again later.") from exc
-        score, grade = score_findings(findings)
+        result = _create_code_report(payload)
         _bump("code_scans_total")
-        now = datetime.now(UTC).isoformat()
-        report = {"id": str(uuid4()), "url": f"https://{domain}", "domain": domain, "created_at": now,
-                  "consented_at": now, "disclosure_version": DISCLOSURE_VERSION, "score": score, "grade": grade,
-                  "elapsed_ms": round((monotonic() - started) * 1000), "findings": findings}
-        try:
-            save_report(report)
-        except (sqlite3.Error, OSError) as exc:
-            raise HTTPException(503, "The report could not be saved. Please try again later.") from exc
-        return _present(report_expiry(report))
+        return result
     except HTTPException:
         _bump("code_scans_failed")
         raise
@@ -260,9 +269,36 @@ def _with_analysis(report: dict) -> dict:
     return report
 
 
-def _present(report: dict) -> dict:
+def _lang(value: str | None) -> str:
+    lang = (value or "").strip().lower()
+    return lang if lang in ("hi", "mr") else "en"
+
+
+def _localize(report: dict, lang: str) -> dict:
+    """Translate findings (and analyst fix-first titles) for hi/mr; en is unchanged."""
+    if lang == "en":
+        return report
+    localized = localized_findings(report.get("findings", []), lang)
+    result = {**report, "findings": localized}
+    analysis = report.get("analysis")
+    if analysis:
+        by_check: dict[str, dict] = {}
+        for item in localized:
+            by_check.setdefault(item.get("check_id", ""), item)
+        steps = []
+        for step in analysis.get("fix_first", []):
+            localized_step = by_check.get(step.get("check_id", ""))
+            steps.append({**step, "title": localized_step["title"]} if localized_step else step)
+        by_title = {item.get("title", ""): item["title"] for item in localized}
+        notes = [by_title.get(note, note) for note in analysis.get("coverage", {}).get("notes", [])]
+        result["analysis"] = {**analysis, "fix_first": steps,
+                              "coverage": {**analysis.get("coverage", {}), "notes": notes}}
+    return result
+
+
+def _present(report: dict, payload_lang: str | None = None) -> dict:
     """Public view of a report: locked when the paid tier is enabled and no valid code was shown."""
-    report = _with_analysis(report)
+    report = _localize(_with_analysis(report), _lang(payload_lang))
     return {**lock(report)} if unlock_secret() else {**report, "locked": False}
 
 
@@ -395,12 +431,15 @@ def _create_report(payload: ScanRequest) -> dict:
         save_report(report)
     except (sqlite3.Error, OSError) as exc:
         raise HTTPException(503, "The report could not be saved. Please try again later.") from exc
-    return _present(report_expiry(report))
+    return _present(report_expiry(report), payload.lang)
 
 
 @app.get("/api/scans/{scan_id}")
-def read_scan(scan_id: str, request: Request, unlock: str | None = None) -> dict:
+def read_scan(scan_id: str, request: Request, unlock: str | None = None, lang: str | None = None) -> dict:
     report = _load_report(scan_id)
+    if "analysis" not in report:
+        report = _with_analysis(report)
+    report = _localize(report, _lang(lang))
     if _is_unlocked(scan_id, unlock, request):
         return {**report, "locked": False}
     return {**lock(report), "unlock_invalid": bool(unlock)}
@@ -437,14 +476,14 @@ def _require_unlock(scan_id: str, code: str | None, request: Request) -> dict:
 
 
 @app.get("/api/scans/{scan_id}/export.json")
-def export_scan(scan_id: str, request: Request, unlock: str | None = None) -> JSONResponse:
-    report = _require_unlock(scan_id, unlock, request)
+def export_scan(scan_id: str, request: Request, unlock: str | None = None, lang: str | None = None) -> JSONResponse:
+    report = _localize(_require_unlock(scan_id, unlock, request), _lang(lang))
     return JSONResponse(report, headers={"Content-Disposition": f'attachment; filename="evidara-{report["id"]}.json"'})
 
 
 @app.get("/api/scans/{scan_id}/export.pdf")
-def export_pdf(scan_id: str, request: Request, unlock: str | None = None) -> Response:
-    report = _require_unlock(scan_id, unlock, request)
+def export_pdf(scan_id: str, request: Request, unlock: str | None = None, lang: str | None = None) -> Response:
+    report = _localize(_with_analysis(_require_unlock(scan_id, unlock, request)), _lang(lang))
     try:
         content = render_pdf(report)
     except Exception as exc:
@@ -516,6 +555,50 @@ def create_scan_async(payload: ScanRequest, request: Request) -> dict:
         _refund_rate_limit(client_ip)
         raise HTTPException(503, "Scan capacity is busy. Please try again later.", headers={"Retry-After": "5"})
     _job_executor.submit(_run_scan_job, job_id, payload, _rid())
+    _bump("jobs_total")
+    return {"job_id": job_id, "status": "queued"}
+
+
+def _run_code_scan_job(job_id: str, payload: CodeScanRequest, request_id: str = "-") -> None:
+    _request_id_ctx.set(request_id)
+    with _jobs_lock:
+        _jobs[job_id]["status"] = "running"
+    _scan_slots.acquire()
+    try:
+        report = _create_code_report(payload)
+        _bump("code_scans_total")
+        outcome = {"status": "done", "report_id": report["id"], "error": None}
+    except HTTPException as exc:
+        _bump("code_scans_failed")
+        outcome = {"status": "failed", "report_id": None,
+                   "error": exc.detail if isinstance(exc.detail, str) else "The scan could not be completed."}
+    except Exception as exc:  # noqa: BLE001  # worker safety net: convert any failure to a job outcome, never leak internals
+        _bump("code_scans_failed")
+        log.warning("async code scan job failed stage=execution error_type=%s request_id=%s", type(exc).__name__, _rid())
+        outcome = {"status": "failed", "report_id": None, "error": "The repository could not be scanned safely. Try again later."}
+    finally:
+        _scan_slots.release()
+    with _jobs_lock:
+        _jobs[job_id].update(outcome)
+
+
+@app.post("/api/code-scans/async", status_code=202)
+def create_code_scan_async(payload: CodeScanRequest, request: Request) -> dict:
+    """Queue a repository scan; poll GET /api/scan-jobs/{id} for the report id."""
+    if payload.consent is not True:
+        raise HTTPException(400, "Please confirm that you own this repository or have permission to scan it.")
+    client_ip = _client_ip(request)
+    _rate_limit(client_ip)
+    job_id = str(uuid4())
+    with _jobs_lock:
+        _prune_jobs_locked()
+        full = _active_jobs_locked() >= _MAX_ACTIVE_JOBS
+        if not full:
+            _jobs[job_id] = {"job_id": job_id, "status": "queued", "report_id": None, "error": None}
+    if full:
+        _refund_rate_limit(client_ip)
+        raise HTTPException(503, "Scan capacity is busy. Please try again later.", headers={"Retry-After": "5"})
+    _job_executor.submit(_run_code_scan_job, job_id, payload, _rid())
     _bump("jobs_total")
     return {"job_id": job_id, "status": "queued"}
 

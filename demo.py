@@ -22,18 +22,73 @@ from evidara import checks, main
 from evidara.checks import finding
 
 DEV = "Website developer"
-SAMPLE = [
-    finding("exposed_env_file", "critical", "A .env file is publicly downloadable", "The file looks like environment settings, which often hold passwords and API keys. Its contents were not stored.", "Block access to it on the server, move it out of the public folder and replace every secret it held.", DEV, "high"),
-    finding("exposed_secret_stripe_live_secret_key", "critical", "Possible Stripe live secret key in public code", "Text matching this secret format was found in code any visitor can download. The value was not stored or tested.", "If it is real, revoke and replace the key now, then move it to the server.", DEV, "medium"),
-    finding("https", "high", "Site does not redirect visitors to HTTPS", "Visitors who type the address without https may use an unencrypted connection.", "Redirect all HTTP traffic to HTTPS and enable HSTS.", DEV, "high"),
-    finding("dmarc", "medium", "No DMARC policy found", "Without DMARC, criminals can send email that appears to come from your domain.", "Publish a DMARC record, starting with p=none and moving to quarantine.", "Email administrator", "high"),
-    finding("header_content-security-policy", "medium", "No Content Security Policy", "Injected scripts are harder to stop without a Content Security Policy.", "Add a Content-Security-Policy header and tighten it over time.", DEV, "high"),
-    finding("cookie_flags", "medium", "Cookie 'session' lacks the Secure flag", "The cookie can be sent over an unencrypted connection.", "Set Secure, HttpOnly and SameSite on session cookies.", DEV, "medium"),
-    finding("tls_valid", "info", "TLS certificate is valid", "The certificate is trusted and expires in 71 days.", "Renew before it expires.", "Hosting provider", "high"),
+
+# Demo samples vary deterministically per target: the same address always shows the
+# same sample, different addresses show different findings and different scores.
+# Nothing here is a real scan result.
+_WEBSITE_ISSUES = [
+    finding("https", "high", "Website does not start with HTTPS", "The submitted address uses unencrypted HTTP. Visitors may not get a protected connection.", "Enable HTTPS and redirect all HTTP requests to HTTPS.", DEV, "high"),
+    finding("header_strict-transport-security", "high", "HTTPS is not set to stay on", "This response did not include a common browser protection header.", "Enable HSTS after confirming HTTPS works across the whole site.", DEV, "high"),
+    finding("spf", "high", "SPF record was not found", "The DNS answer contained no recognizable SPF policy.", "Ask your email provider to publish one SPF policy covering all legitimate senders.", "Email administrator", "high"),
+    finding("dmarc", "medium", "DMARC policy was not found", "The DNS answer contained no recognizable DMARC policy.", "Start with a monitored policy and coordinate enforcement with your email administrator.", "Email administrator", "high"),
+    finding("header_content-security-policy", "medium", "No Content Security Policy was found", "This response did not include a common browser protection header.", "Ask the developer to define a Content Security Policy that fits the site.", DEV, "high"),
+    finding("cookie_flags", "medium", "A cookie is missing protective flags", "At least one cookie did not show Secure, HttpOnly, and SameSite attributes.", "Review each cookie and enable the flags that match its use.", DEV, "medium"),
+    finding("frame_protection", "medium", "Clickjacking protection was not found", "The response did not show a control that limits embedding this page in another site.", "Set X-Frame-Options or a frame-ancestors rule in Content Security Policy.", DEV, "high"),
+    finding("header_referrer-policy", "low", "Referrer policy is missing", "This response did not include a common browser protection header.", "Set a Referrer-Policy appropriate to the site.", DEV, "high"),
+    finding("server_disclosure", "low", "Server technology is disclosed", "A response header reveals server or framework details that may help attackers fingerprint the site.", "Remove unnecessary version and framework details from public response headers.", DEV, "high"),
+    finding("tls_expiry", "high", "TLS certificate expires in about 12 days", "A certificate close to expiry can interrupt secure browsing if it is not renewed.", "Confirm automatic renewal and verify the certificate after renewal.", DEV, "high"),
 ]
+_WEBSITE_INFO = [
+    finding("tls_valid", "info", "TLS certificate is currently valid", "The public certificate handshake succeeded; the certificate is valid for about 71 more days.", "Keep certificate renewal monitored.", DEV, "high"),
+    finding("security_txt", "info", "No security.txt contact was found", "A standard public security contact file was not available at the well-known path.", "Consider publishing a security.txt file with an appropriate contact channel.", "Website owner", "medium"),
+    finding("mx", "info", "No mail exchanger was found", "This can be intentional for a domain that does not receive mail.", "Confirm whether the domain should receive email.", "Email administrator", "medium"),
+    finding("dnssec", "info", "DNSSEC was not confirmed", "The DNS lookup did not return a DNSSEC key.", "Ask the domain provider whether DNSSEC is enabled and validated.", "Domain administrator", "low"),
+]
+_CODE_ISSUES = [
+    finding("code_eval", "medium", "eval() or new Function() is used", "Running text as code is dangerous if any part of it can come from a user. Found in: src/app.js:42.", "Replace it with safe parsing or direct logic.", "Developer", "medium"),
+    finding("code_html_injection", "medium", "HTML is inserted from a variable", "If the value includes user input, attackers can run scripts in other users' browsers (XSS). Found in: src/render.js:7, src/render.js:19.", "Use textContent or sanitise with a trusted library such as DOMPurify.", "Developer", "low"),
+    finding("code_sql_concat", "high", "A database query is built by joining text", "Joining user input into SQL can allow SQL injection. Found in: api/users.py:88.", "Use parameterised queries.", "Developer", "medium"),
+    finding("vulnerable_dependency", "medium", "lodash 4.17.20 has known vulnerabilities", "The OSV database lists 2 advisory(ies) for this version, for example GHSA-xxxx. Whether the code is affected needs review.", "Upgrade to a fixed version and run your tests.", "Developer", "high"),
+    finding("code_hardcoded_secret", "medium", "A password or key appears to be written in the code", "A secret-like name is assigned a fixed value. It may be a test value. Found in: config/settings.py:12.", "Move real secrets to environment settings and rotate any that were exposed.", "Developer", "low"),
+    finding("code_cors_wildcard", "low", "CORS allows every origin", "Any website can read responses from this API. Found in: api/main.py:31.", "Allow only trusted origins.", "Developer", "medium"),
+    finding("code_debug_on", "low", "Debug mode is enabled in code", "Debug pages can reveal source code and settings. Found in: app.py:5.", "Read debug mode from an environment setting that is off in production.", "Developer", "medium"),
+    finding("code_tls_disabled", "medium", "Certificate checking is turned off", "Connections can be intercepted without the code noticing. Found in: lib/http.js:64.", "Remove it and fix the certificate instead.", "Developer", "high"),
+]
+_CODE_INFO = [
+    finding("code_scan_scope", "info", "What this code scan covers", "Pattern checks for secrets, risky code and known vulnerable packages (npm package-lock, pinned requirements.txt and Pipfile.lock via OSV). It does not prove the logic is correct; access-control and business-logic flaws need a manual review.", "Ask for a manual code review before launch.", "Developer", "high"),
+]
+
+
+def _sample_for(target: str, *, code: bool = False) -> list[dict]:
+    """Deterministic SAMPLE findings for one target (demo only, nothing is scanned)."""
+    import hashlib
+    import random
+
+    seed = int.from_bytes(hashlib.sha256(target.strip().lower().encode()).digest()[:8], "big")
+    rng = random.Random(seed)
+    issues_pool = _CODE_ISSUES if code else _WEBSITE_ISSUES
+    info_pool = _CODE_INFO if code else _WEBSITE_INFO
+    picked = [dict(item) for item in rng.sample(issues_pool, rng.randint(2, 6))]
+    if code:
+        for item in picked:
+            if item["check_id"] in ("code_eval", "code_html_injection", "vulnerable_dependency"):
+                item["occurrences"] = rng.randint(1, 24)
+    infos = [dict(item) for item in rng.sample(info_pool, rng.randint(1, min(2, len(info_pool))))]
+    return picked + infos
+
+
+SAMPLE = _sample_for("demo.example")
+
+
+def _demo_code_scan(url: str):
+    cleaned = url.strip().removesuffix("/").removesuffix(".git")
+    domain = cleaned.removeprefix("https://").removeprefix("http://")
+    return domain or "github.com/demo/app", _sample_for(url, code=True)
+
+
 checks.public_addresses = lambda host: ["93.184.216.34"]
-main.run_checks = lambda *args: [dict(item) for item in SAMPLE]
-main.scan_repository = lambda url: ("github.com/demo/app", [dict(item) for item in SAMPLE])
+main.run_checks = lambda url, *args, **kwargs: _sample_for(str(url))
+main.scan_repository = _demo_code_scan
 
 
 def _allow_preview_embedding(app):
