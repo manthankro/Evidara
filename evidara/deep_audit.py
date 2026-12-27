@@ -53,6 +53,23 @@ FETCH_RE = re.compile(r"\b(?:fetch|axios(?:\.\w+)?|got|request)\s*\(")
 COOKIE_RE = re.compile(r"(?:res\.cookie\s*\(|set_cookie\s*\()")
 ERROR_LEAK_RE = re.compile(r"(?:err|error|e|exception)\s*\.\s*stack|traceback\.format_exc|sys\.exc_info")
 UNBOUNDED_RE = re.compile(r"\.find\(\s*\{\s*\}\)|\.findAll\(\s*\)|\.objects\.all\(\)(?!\s*\[)")
+LOOP_RE = re.compile(r"^\s*(?:for|while)\b")
+DB_CALL_RE = re.compile(r"(?:\.query\(|session\.query|db\.session|execute\(|\.filter\(|\.objects\.(?:get|filter)|\.find\()")
+RATE_LIMIT_RE = re.compile(r"rate\s*-?\s*limit|throttle|limiter", re.IGNORECASE)
+AUTH_ROUTE_PATH_RE = re.compile(r"login|signin|signup|sign-up|auth|password", re.IGNORECASE)
+MASS_ASSIGN_RES = [
+    re.compile(r"new\s+[A-Z]\w*\s*\([^)]*\.\.\.\s*req\.(?:body|query|params)"),
+    re.compile(r"\*\*\s*req\.(?:form|json|body|GET|POST|data)"),
+    re.compile(r"\b(?:create|insert|assign|update)\s*\([^)]*req\.(?:body|form|json)"),
+    re.compile(r"\.(?:create|update)\(\s*req\.(?:body|form|json)"),
+]
+JS_BLOCKING_RE = re.compile(r"\b(?:execSync|spawnSync|readFileSync|writeFileSync)\s*\(")
+PY_BLOCKING_RE = re.compile(r"\btime\.sleep\s*\(")
+ROUTE_PATH_PARTS = {"routes", "route", "views", "view", "handlers", "handler", "controllers", "controller", "api"}
+
+
+def _routeish(rel: str) -> bool:
+    return any(Path(part).stem in ROUTE_PATH_PARTS for part in Path(rel).parts)
 
 
 def _where(hits: list[str]) -> str:
@@ -133,11 +150,28 @@ def deep_findings(root: Path) -> list[dict]:
                     add("deep_open_redirect", rel, index)
                 if FETCH_RE.search(line) and SSRF_SOURCE_RE.search(line):
                     add("deep_ssrf_hint", rel, index)
+                if LOOP_RE.search(line) and DB_CALL_RE.search("\n".join(lines[index - 1:index + 5])):
+                    add("deep_n_plus_one", rel, index)
+                if any(pattern.search(line) for pattern in MASS_ASSIGN_RES):
+                    add("deep_mass_assignment", rel, index)
+                route_match = ROUTE_RE.search(line)
+                if route_match and AUTH_ROUTE_PATH_RE.search(route_match.group(2)):
+                    segment = text[offsets[index - 1]:offsets[index - 1] + 320]
+                    if not RATE_LIMIT_RE.search(segment):
+                        add("deep_no_rate_limit_auth", rel, index)
+                if JS_BLOCKING_RE.search(line) and _routeish(rel):
+                    add("deep_blocking_call", rel, index)
                 if COOKIE_RE.search(line) and res_cookie_missing_flags(text, offsets[index - 1]):
                     add("deep_insecure_cookie", rel, index)
                 if UNBOUNDED_RE.search(line):
                     add("deep_unbounded_list", rel, index)
             if suffix == ".py":
+                if LOOP_RE.search(line) and DB_CALL_RE.search("\n".join(lines[index - 1:index + 5])):
+                    add("deep_n_plus_one", rel, index)
+                if any(pattern.search(line) for pattern in MASS_ASSIGN_RES):
+                    add("deep_mass_assignment", rel, index)
+                if PY_BLOCKING_RE.search(line) and _routeish(rel):
+                    add("deep_blocking_call", rel, index)
                 if WEAK_HASH_RE.search(line) and PASSWORD_CONTEXT_RE.search(window):
                     add("deep_weak_hash_password", rel, index)
                 if "set_cookie(" in line and "httponly" not in line.lower():
@@ -238,6 +272,22 @@ RULES: dict[str, tuple[str, str, str, str, str, str]] = {
         "A full collection is loaded without a limit",
         "Loading every row/object without pagination can be slow, memory-heavy and easy to abuse for denial of service.",
         "Paginate or limit the query (page size caps, cursors) and add indexes for hot filters."),
+    "deep_n_plus_one": ("medium", "low", "guided",
+        "A database query runs inside a loop",
+        "Querying the database on every iteration is the classic N+1 slowdown: one request becomes hundreds of queries and the app crawls under load.",
+        "Fetch everything in one query (prefetch/select_related/IN-list), then loop in memory."),
+    "deep_mass_assignment": ("high", "medium", "guided",
+        "User input is passed straight into a record",
+        "Creating/updating records directly from request data lets attackers set fields they should never control (is_admin, price, owner).",
+        "Pick allowed fields explicitly (allow-list/serializer fields) and never spread raw request bodies into models."),
+    "deep_no_rate_limit_auth": ("medium", "low", "guided",
+        "A login/auth route shows no rate limiting",
+        "Without throttling, attackers can brute-force passwords or spam signups at full speed.",
+        "Add rate limiting to login, signup and password-reset routes (e.g. 5 attempts/minute per IP)."),
+    "deep_blocking_call": ("low", "low", "guided",
+        "A blocking call runs in a request path",
+        "Synchronous sleeps/IO in request handlers freeze the worker for everyone else on the same process.",
+        "Move slow work to a background job/async path, or use non-blocking equivalents."),
     "deep_cors_credentials_wildcard": ("high", "high", "guided",
         "CORS allows any origin together with credentials",
         "Wildcard origin with credentials lets any website make logged-in requests from a victim's browser.",

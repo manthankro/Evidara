@@ -283,6 +283,23 @@ def _dependency_incomplete(reason: str) -> dict:
                    reason + " This is not a pass.", "Retry the scan later.", "Developer", "low")
 
 
+
+def _first_fixed_version(vulns: list) -> str | None:
+    """First fixed version advertised by OSV affected ranges, if any."""
+    for vuln in vulns:
+        if not isinstance(vuln, dict):
+            continue
+        for affected in vuln.get("affected") or []:
+            if not isinstance(affected, dict):
+                continue
+            for rng in affected.get("ranges") or []:
+                if not isinstance(rng, dict):
+                    continue
+                for event in rng.get("events") or []:
+                    if isinstance(event, dict) and isinstance(event.get("fixed"), str) and event["fixed"]:
+                        return event["fixed"]
+    return None
+
 def dependency_findings(root: Path, client: httpx.Client | None = None) -> list[dict]:
     packages, truncated = _packages_with_status(root)
     if not packages:
@@ -313,9 +330,13 @@ def dependency_findings(root: Path, client: httpx.Client | None = None) -> list[
                         continue
                     ids = [v["id"] for v in vulns if isinstance(v, dict) and isinstance(v.get("id"), str)]
                     if ids:
-                        findings.append(finding("vulnerable_dependency", "medium", f"{name} {version} has known vulnerabilities",
+                        fixed_version = _first_fixed_version(vulns)
+                        item = finding("vulnerable_dependency", "medium", f"{name} {version} has known vulnerabilities",
                             f"The OSV database lists {len(ids)} advisory(ies) for this version, for example {', '.join(ids[:3])}. Whether the code is affected needs review.",
-                            "Upgrade to a fixed version and run your tests.", "Developer", "high"))
+                            "Upgrade to a fixed version and run your tests.", "Developer", "high")
+                        if fixed_version:
+                            item["fixed_version"] = fixed_version
+                        findings.append(item)
     except (httpx.HTTPError, KeyError, ValueError, TypeError, AttributeError) as exc:
         log.warning("osv lookup failed error_type=%s", type(exc).__name__)
         findings.append(_dependency_incomplete("The vulnerability database could not be reached."))

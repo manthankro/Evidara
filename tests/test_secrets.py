@@ -47,9 +47,9 @@ def test_unreadable_script_is_reported(monkeypatch):
 def test_booking_config(monkeypatch):
     client = TestClient(app)
     monkeypatch.delenv("EVIDARA_BOOKING_EMAIL", raising=False)
-    assert client.get("/api/config").json() == {"booking_email": None, "docs_enabled": True}
+    assert client.get("/api/config").json() == {"booking_email": None, "docs_enabled": True, "github_pr_enabled": False}
     monkeypatch.setenv("EVIDARA_BOOKING_EMAIL", "hello@example.com")
-    assert client.get("/api/config").json() == {"booking_email": "hello@example.com", "docs_enabled": True}
+    assert client.get("/api/config").json() == {"booking_email": "hello@example.com", "docs_enabled": True, "github_pr_enabled": False}
 
 
 def test_fetch_script_caps_oversized_chunk(monkeypatch):

@@ -84,6 +84,13 @@ def initialize() -> None:
           explanation TEXT NOT NULL, fix TEXT NOT NULL, owner TEXT NOT NULL, confidence TEXT NOT NULL
         );
         CREATE INDEX IF NOT EXISTS findings_scan_id ON findings(scan_id);
+        CREATE TABLE IF NOT EXISTS monitors (
+          id TEXT PRIMARY KEY, manage_hash TEXT NOT NULL, kind TEXT NOT NULL,
+          target TEXT NOT NULL, webhook_url TEXT, consent_at TEXT NOT NULL,
+          created_at TEXT NOT NULL, next_run_at TEXT NOT NULL, last_run_at TEXT,
+          last_score INTEGER, last_report_id TEXT, active INTEGER NOT NULL DEFAULT 1
+        );
+        CREATE INDEX IF NOT EXISTS monitors_due ON monitors(active, next_run_at);
         """)
         _migrate(db)
 
@@ -133,6 +140,54 @@ def backup_report(destination: str | Path) -> Path:
     finally:
         source.close()
     return destination
+
+
+def create_monitor(monitor: dict) -> None:
+    with connection() as db:
+        db.execute(
+            "INSERT INTO monitors(id,manage_hash,kind,target,webhook_url,consent_at,created_at,next_run_at)"
+            " VALUES (?,?,?,?,?,?,?,?)",
+            (monitor["id"], monitor["manage_hash"], monitor["kind"], monitor["target"],
+             monitor.get("webhook_url"), monitor["consent_at"], monitor["created_at"],
+             monitor["next_run_at"]))
+
+
+def get_monitor(monitor_id: str) -> dict | None:
+    try:
+        monitor_id = str(UUID(monitor_id))
+    except ValueError:
+        return None
+    with connection() as db:
+        row = db.execute("SELECT * FROM monitors WHERE id=?", (monitor_id,)).fetchone()
+    return dict(row) if row is not None else None
+
+
+def due_monitor_ids(now_iso: str, limit: int = 3) -> list[str]:
+    with connection() as db:
+        rows = db.execute(
+            "SELECT id FROM monitors WHERE active=1 AND next_run_at<=? ORDER BY next_run_at LIMIT ?",
+            (now_iso, limit)).fetchall()
+    return [row[0] for row in rows]
+
+
+def record_monitor_run(monitor_id: str, score: int | None, report_id: str | None,
+                       ran_at: str, next_iso: str) -> None:
+    with connection() as db:
+        if score is None:
+            db.execute("UPDATE monitors SET last_run_at=?, next_run_at=? WHERE id=?",
+                       (ran_at, next_iso, monitor_id))
+        else:
+            db.execute("UPDATE monitors SET last_run_at=?, next_run_at=?, last_score=?, last_report_id=? WHERE id=?",
+                       (ran_at, next_iso, score, report_id, monitor_id))
+
+
+def deactivate_monitor(monitor_id: str) -> bool:
+    try:
+        monitor_id = str(UUID(monitor_id))
+    except ValueError:
+        return False
+    with connection() as db:
+        return db.execute("UPDATE monitors SET active=0 WHERE id=?", (monitor_id,)).rowcount > 0
 
 
 def get_report(scan_id: str) -> dict | None:

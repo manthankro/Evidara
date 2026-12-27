@@ -11,6 +11,7 @@ let unlockCode = null;
 let toastTimer = null;
 let currentAnalysis = null;
 let currentReportId = null;
+let githubPrEnabled = false;
 
 /* ---------- UI language (chrome + report view; findings arrive localized from the server) ---------- */
 const STRINGS = {
@@ -48,6 +49,11 @@ const STRINGS = {
     proof_option1: "Option 1: add a DNS {type} record named {name} with the value {value}",
     proof_option2: "Option 2: publish a text file at {path} containing only {content}",
     proof_network: "We could not reach Evidara.",
+    fixpack_guided_title: "Guided fixes (follow the steps)", fixpack_pr_button: "Open fix PR on GitHub",
+    fixpack_pr_checking: "Opening pull request…", fixpack_pr_failed: "The pull request could not be created. Check the GitHub App installation and try again.",
+    fixpack_view_pr: "View pull request", fixpack_install_prompt: "Enter your Evidara GitHub App installation ID (GitHub Settings → Installations → your repo → Installation ID):",
+    monitor_button: "Monitor weekly", monitor_done: "Weekly monitor created. Save your manage token:",
+    monitor_token_prompt: "Copy and keep this monitor manage token (shown once):", monitor_failed: "The monitor could not be created. Try again later.",
     grade_note: "A snapshot of selected signals, not a guarantee.", fix_first_title: "Fix these first",
     fixpack_eyebrow: "Automatic fixes", fixpack_title: "Verified fix pack",
     fixpack_button: "Generate fix pack (.patch)", fixpack_checking: "Building your fix pack…",
@@ -114,6 +120,11 @@ const STRINGS = {
     proof_option1: "विकल्प 1: {name} नाम का DNS {type} रिकॉर्ड {value} मान के साथ जोड़ें",
     proof_option2: "विकल्प 2: {path} पर केवल {content} वाली पाठ फ़ाइल प्रकाशित करें",
     proof_network: "हम Evidara तक नहीं पहुँच सके।",
+    fixpack_guided_title: "निर्देशित सुधार (चरणों का पालन करें)", fixpack_pr_button: "GitHub पर फ़िक्स PR खोलें",
+    fixpack_pr_checking: "पुल अनुरोध खोला जा रहा है…", fixpack_pr_failed: "पुल अनुरोध नहीं बनाया जा सका। GitHub App स्थापना जाँचकर फिर प्रयास करें।",
+    fixpack_view_pr: "पुल अनुरोध देखें", fixpack_install_prompt: "अपना Evidara GitHub App स्थापना ID डालें (GitHub Settings → Installations → आपका रेपो → Installation ID):",
+    monitor_button: "साप्ताहिक निगरानी", monitor_done: "साप्ताहिक मॉनिटर बनाया गया। अपना manage token सहेजें:",
+    monitor_token_prompt: "इस मॉनिटर manage token को कॉपी करके रखें (एक बार दिखाया गया):", monitor_failed: "मॉनिटर नहीं बनाया जा सका। बाद में फिर प्रयास करें।",
     grade_note: "चुने गए संकेतों का स्नैपशॉट, गारंटी नहीं।", fix_first_title: "पहले ये ठीक करें",
     fixpack_eyebrow: "स्वचालित सुधार", fixpack_title: "सत्यापित फ़िक्स पैक",
     fixpack_button: "फ़िक्स पैक बनाएँ (.patch)", fixpack_checking: "आपका फ़िक्स पैक बन रहा है…",
@@ -180,6 +191,11 @@ const STRINGS = {
     proof_option1: "पर्याय 1: {name} नावाची DNS {type} नोंद {value} मूल्यासह घाला",
     proof_option2: "पर्याय 2: {path} वर फक्त {content} असलेली मजकूर फाईल प्रकाशित करा",
     proof_network: "आम्हाला Evidara शी संपर्क साधता आला नाही.",
+    fixpack_guided_title: "मार्गदर्शित दुरुस्त्या (पायऱ्या पाळा)", fixpack_pr_button: "GitHub वर फिक्स PR उघडा",
+    fixpack_pr_checking: "पुल विनंती उघडत आहोत…", fixpack_pr_failed: "पुल विनंती बनवता आली नाही. GitHub App स्थापना तपासून पुन्हा प्रयत्न करा.",
+    fixpack_view_pr: "पुल विनंती पहा", fixpack_install_prompt: "तुमचा Evidara GitHub App स्थापना ID घाला (GitHub Settings → Installations → तुमचे रेपो → Installation ID):",
+    monitor_button: "साप्ताहिक निरीक्षण", monitor_done: "साप्ताहिक मॉनिटर बनवला. तुमचा manage token जतन करा:",
+    monitor_token_prompt: "हा मॉनिटर manage token कॉपी करून ठेवा (एकदाच दाखवला जातो):", monitor_failed: "मॉनिटर बनवता आला नाही. नंतर पुन्हा प्रयत्न करा.",
     grade_note: "निवडलेल्या संकेतांचा स्नॅपशॉट, हमी नाही.", fix_first_title: "आधी हे दुरुस्त करा",
     fixpack_eyebrow: "स्वयंचलित दुरुस्त्या", fixpack_title: "पडताळलेले फिक्स पॅक",
     fixpack_button: "फिक्स पॅक बनवा (.patch)", fixpack_checking: "तुमचे फिक्स पॅक बनवत आहोत…",
@@ -519,7 +535,9 @@ async function showBooking(domain, report) {
   const link = $("#book-link");
   link.hidden = true;
   try {
-    const { booking_email: email } = await (await fetch("/api/config")).json();
+    const configData = await (await fetch("/api/config")).json();
+    githubPrEnabled = configData.github_pr_enabled === true;
+    const { booking_email: email } = configData;
     if (version !== bookingVersion || !email) return;
     // The report ID is sent only for locked reports, so the operator can issue the unlock code.
     const body = report.locked ? `Report ID: ${report.id}` : "";
@@ -568,9 +586,18 @@ function setupFixpack(report) {
   const download = $("#fixpack-download");
   const summary = $("#fixpack-summary");
   const appliedList = $("#fixpack-applied");
+  const guidedBox = $("#fixpack-guided");
+  const guidedTitle = $("#fixpack-guided-title");
+  const prButton = $("#fixpack-pr-button");
+  const prLink = $("#fixpack-pr-link");
   const note = $("#fixpack-note");
   summary.textContent = "";
   appliedList.replaceChildren();
+  guidedBox.replaceChildren();
+  guidedBox.hidden = true;
+  guidedTitle.hidden = true;
+  prLink.hidden = true;
+  prButton.hidden = !githubPrEnabled;
   note.textContent = "";
   download.hidden = true;
   button.disabled = false;
@@ -599,6 +626,16 @@ function setupFixpack(report) {
       download.download = `evidara-fix-${String(report.id).slice(0, 8)}.patch`;
       download.textContent = t("fixpack_download");
       download.hidden = false;
+      if (result.guided && result.guided.length > 0) {
+        guidedBox.replaceChildren(...result.guided.map((entry) => {
+          const block = el("div");
+          block.append(el("p", "guide-title", `${entry.title}${entry.locations && entry.locations.length ? ` (${entry.locations.join(", ")})` : ""}`),
+                       el("p", "", entry.steps));
+          return block;
+        }));
+        guidedBox.hidden = false;
+        guidedTitle.hidden = false;
+      }
       note.textContent = (result.verified ? t("fixpack_verified") : t("fixpack_partial"))
         + (result.truncated ? ` ${t("fixpack_truncated")}` : "");
     } catch (error) {
@@ -606,6 +643,32 @@ function setupFixpack(report) {
     } finally {
       button.disabled = false;
       button.textContent = t("fixpack_button");
+    }
+  };
+  prButton.onclick = async () => {
+    const installationId = window.prompt(t("fixpack_install_prompt"), "");
+    if (!installationId || !/^\d+$/.test(installationId.trim())) return;
+    prButton.disabled = true;
+    prButton.textContent = t("fixpack_pr_checking");
+    try {
+      const response = await fetch(`/api/scans/${encodeURIComponent(report.id)}/fix-pack/pr`, {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ installation_id: installationId.trim(), consent: true }),
+      });
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(typeof result.detail === "string" ? result.detail : t("fixpack_pr_failed"));
+      prLink.href = result.pr_url;
+      prLink.textContent = t("fixpack_view_pr");
+      prLink.hidden = false;
+      summary.textContent = fixpackSummaryText({
+        applied: (result.files_changed || []).map(() => ({})),
+        score_before: result.score_before, score_after: result.score_after, verified: true,
+      });
+    } catch (error) {
+      note.textContent = error instanceof TypeError ? t("err_network") : error.message;
+    } finally {
+      prButton.disabled = false;
+      prButton.textContent = t("fixpack_pr_button");
     }
   };
 }
@@ -686,6 +749,20 @@ function renderReport(report, scroll = true) {
         toast(t("delete_failed"));
       }
     } catch { toast(t("err_network")); }
+  };
+  $("#monitor-report").onclick = async () => {
+    try {
+      const response = await fetch("/api/monitors", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ target: report.url, consent: true }),
+      });
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok || !result.manage_token) throw new Error(typeof result.detail === "string" ? result.detail : t("monitor_failed"));
+      toast(t("monitor_done"));
+      window.prompt(t("monitor_token_prompt"), result.manage_token);
+    } catch (error) {
+      toast(error instanceof TypeError ? t("err_network") : error.message);
+    }
   };
   $("#copy-link").onclick = async () => {
     try { await navigator.clipboard.writeText(`${location.origin}/#report=${report.id}`); toast(t("link_copied")); }
@@ -843,6 +920,7 @@ async function loadReportFromHash() {
 async function loadConfigHints() {
   try {
     const data = await (await fetch("/api/config")).json();
+    githubPrEnabled = data.github_pr_enabled === true;
     if (data.docs_enabled === false) {
       const link = $("#docs-link");
       if (link) link.hidden = true;

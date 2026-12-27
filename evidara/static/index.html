@@ -6,9 +6,9 @@
   <meta name="theme-color" content="#0b2a4a">
   <meta name="description" content="Evidence-backed security checks for your website and code. Every finding shows what was seen, how sure we are and how to fix it.">
   <link rel="icon" type="image/svg+xml" href="/static/favicon.svg">
-  <link rel="stylesheet" href="/static/styles.css?v=20261227-3">
+  <link rel="stylesheet" href="/static/styles.css?v=20261227-4">
   <title>Evidara — security findings you can verify</title>
-  <script src="/static/app.js?v=20261227-3" defer></script>
+  <script src="/static/app.js?v=20261227-4" defer></script>
 </head>
 <body>
   <a class="skip" href="#main">Skip to content</a>
@@ -76,6 +76,7 @@
           <a id="export-link" class="btn" href="#" data-i18n="btn_json">Download JSON</a>
           <button id="print-report" class="btn" type="button" data-i18n="btn_print">Print</button>
           <button id="copy-link" class="btn" type="button" data-i18n="btn_copy">Copy link</button>
+          <button id="monitor-report" class="btn" type="button" data-i18n="monitor_button">Monitor weekly</button>
           <button id="delete-report" class="btn danger" type="button" data-i18n="btn_delete">Delete report</button>
         </div>
       </div>
@@ -104,10 +105,14 @@
         </div>
         <p id="fixpack-summary"></p>
         <ol id="fixpack-applied" class="fixlist"></ol>
+        <h4 id="fixpack-guided-title" data-i18n="fixpack_guided_title" hidden>Guided fixes (follow the steps)</h4>
+        <div id="fixpack-guided" hidden></div>
         <p id="fixpack-note" class="fine"></p>
         <div class="report-actions">
           <button id="fixpack-button" class="btn primary" type="button" data-i18n="fixpack_button">Generate fix pack (.patch)</button>
           <a id="fixpack-download" class="btn" href="#" hidden>Download .patch</a>
+          <button id="fixpack-pr-button" class="btn" type="button" data-i18n="fixpack_pr_button" hidden>Open fix PR on GitHub</button>
+          <a id="fixpack-pr-link" class="btn" href="#" target="_blank" rel="noopener" hidden>View pull request</a>
         </div>
       </div>
 

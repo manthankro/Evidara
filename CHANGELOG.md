@@ -2,6 +2,14 @@
 
 Entries describe repository work, not published releases or production deployments.
 
+## 2026-12-27 — Phases 2–3 vibe-coder engine: guided fixes, dependency upgrades, GitHub fix PRs, monitors, branding
+
+- Deep audit extended to 18 rules: N+1 query loops, mass assignment, auth routes without rate limiting, and blocking sync calls in route handlers — each with file:line evidence (87 localized finding texts total).
+- Fix packs upgraded: `.env.example` generation (variable names only), safe dependency upgrades to OSV-listed fixed versions (requirements.txt / package.json), and a guided-fix list — remaining issues rendered as per-framework step-by-step instructions (`evidara/fix_guides.py`).
+- GitHub App fix PRs (`evidara/github_app.py`, `POST /api/scans/{id}/fix-pack/pr`): when `EVIDARA_GITHUB_APP_ID` + `EVIDARA_GITHUB_APP_PRIVATE_KEY` are configured, the verified fix pack lands on an `evidara/fixes-*` branch with per-file commits and a review-ready PR. The button appears only when the server is configured; nothing is ever pushed to the default branch.
+- Recurring monitors (`/api/monitors`): consent-based weekly re-scans of websites/repos with a one-time manage token, score-drop webhooks (validated public https only), and background scheduling alongside report cleanup.
+- Agency white-label: `EVIDARA_BRAND_NAME` rebrands PDF reports (title/author/header/footer). New `cryptography` dependency for GitHub App JWT signing.
+
 ## 2026-12-27 — Phase 1 vibe-coder engine: deep audit + verified fix packs
 
 - Framework/stack detection (`evidara/frameworks.py`) from manifests, reported as an info finding on code scans.

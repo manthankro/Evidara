@@ -15,7 +15,10 @@ import shutil
 import tempfile
 from pathlib import Path
 
+from .code_scan import dependency_findings
 from .deep_audit import MATH_RANDOM_AUTO_RE, deep_findings
+from .fix_guides import guide_for
+from .frameworks import detect_stack
 from .scoring import score_findings
 
 MAX_PATCH_BYTES = 256 * 1024
@@ -50,7 +53,8 @@ def _read(path: Path) -> str | None:
 
 
 def _apply_auto_fixes(work: Path, changed: dict[str, tuple[str | None, str]],
-                      applied: list[dict]) -> None:
+                      applied: list[dict]) -> list[str]:
+    bumped_names: list[str] = []
     """Apply templated fixes inside work; record originals for diffing."""
 
     def rewrite(path: Path, new_text: str, check_id: str, summary: str, count: int) -> None:
@@ -79,6 +83,9 @@ def _apply_auto_fixes(work: Path, changed: dict[str, tuple[str | None, str]],
                 gitignore.write_text(new_text, encoding="utf-8")
                 applied.append({"check_id": "committed_env_file", "file": ".gitignore",
                                 "count": len(missing), "summary": "Created .gitignore with .env entries"})
+
+    _generate_env_example(work, changed, applied)
+    bumped_names = _apply_dependency_bumps(work, changed, applied)
 
     for path in _walk(work):
         suffix = path.suffix.lower()
@@ -116,17 +123,179 @@ def _apply_auto_fixes(work: Path, changed: dict[str, tuple[str | None, str]],
                 rewrite(path, replaced, "code_tls_disabled",
                         "TLS certificate rejection disabled -> re-enabled (rejectUnauthorized: true)", count)
                 new_text = replaced
+    return bumped_names
 
 
-def _rescan(work: Path, original_findings: list[dict]) -> tuple[list[dict], int]:
+
+
+ENV_NAME_RES = [
+    re.compile(r"process\.env\.([A-Za-z_][A-Za-z0-9_]*)"),
+    re.compile(r"import\.meta\.env\.([A-Za-z_][A-Za-z0-9_]*)"),
+    re.compile(r"os\.environ(?:\.get)?\s*\(\s*['\"]([A-Za-z_][A-Za-z0-9_]*)['\"]"),
+    re.compile(r"os\.getenv\s*\(\s*['\"]([A-Za-z_][A-Za-z0-9_]*)['\"]"),
+    re.compile(r"getenv\s*\(\s*['\"]([A-Z_][A-Z0-9_]*)['\"]\)"),
+    re.compile(r"\benv\(\s*['\"]([A-Z_][A-Z0-9_]*)['\"]\s*[,)]"),
+    re.compile(r"\$_ENV\[\s*['\"]([A-Z_][A-Z0-9_]*)['\"]\s*\]"),
+]
+
+
+def _generate_env_example(work: Path, changed: dict, applied: list[dict]) -> None:
+    """Create .env.example listing referenced variable NAMES (never values)."""
+    target = work / ".env.example"
+    if target.exists():
+        return
+    names: set[str] = set()
+    for path in _walk(work):
+        if path.suffix.lower() not in (".py", ".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs", ".php", ".rb"):
+            continue
+        text = _read(path)
+        if text is None:
+            continue
+        for pattern in ENV_NAME_RES:
+            names.update(pattern.findall(text))
+        if len(names) > 200:
+            break
+    if not names:
+        return
+    content = ("# Copy to .env and fill in real values. Never commit .env itself.\n"
+               + "".join(f"{name}=\n" for name in sorted(names)[:100]))
+    changed[".env.example"] = (None, content)
+    target.write_text(content, encoding="utf-8")
+    applied.append({"check_id": "deep_env_example", "file": ".env.example",
+                    "count": min(len(names), 100),
+                    "summary": f"Created .env.example listing {min(len(names), 100)} variable name(s) (values left blank)"})
+
+
+def _dep_name_from_title(title: str) -> str:
+    match = re.match(r"(.+?)\s+\S+\s+has known vulnerabilities", title or "")
+    return match.group(1).strip() if match else ""
+
+
+def _norm_pkg(name: str) -> str:
+    return re.sub(r"[-_.]+", "-", name.lower())
+
+
+def _bump_requirements(work: Path, name: str, old_version: str, fixed: str,
+                       changed: dict, applied: list[dict]) -> bool:
+    bumped = False
+    for path in work.rglob("requirements*.txt"):
+        if ".git" in path.parts or "node_modules" in path.parts:
+            continue
+        text = _read(path)
+        if text is None:
+            continue
+        new_lines = []
+        changed_file = False
+        for line in text.splitlines(keepends=True):
+            match = re.match(r"^(\s*)([A-Za-z0-9_.\-]+)==([^\s;\\]+)(.*)$", line.rstrip("\n"))
+            if match and _norm_pkg(match.group(2)) == _norm_pkg(name) and match.group(3) == old_version:
+                ending = "\n" if line.endswith("\n") else ""
+                new_lines.append(f"{match.group(1)}{match.group(2)}=={fixed}{match.group(4)}{ending}")
+                changed_file = True
+            else:
+                new_lines.append(line)
+        if changed_file:
+            new_text = "".join(new_lines)
+            rel = path.relative_to(work).as_posix()
+            changed[rel] = ((_read(path) or text), new_text)
+            path.write_text(new_text, encoding="utf-8")
+            applied.append({"check_id": "vulnerable_dependency", "file": rel, "count": 1,
+                            "package": name, "summary": f"Bumped {name} {old_version} -> {fixed}"})
+            bumped = True
+    return bumped
+
+
+def _bump_package_json(work: Path, name: str, old_version: str, fixed: str,
+                       changed: dict, applied: list[dict]) -> bool:
+    path = work / "package.json"
+    text = _read(path)
+    if text is None:
+        return False
+    pattern = re.compile(r'("' + re.escape(name) + r'"\s*:\s*")([^"]+)(")')
+    match = pattern.search(text)
+    if not match:
+        return False
+    current = match.group(2)
+    if current.lstrip("^~>=< ").strip() != old_version:
+        return False
+    prefix = "^" if current.startswith("^") else "~" if current.startswith("~") else ""
+    new_text = text[:match.start()] + f"{match.group(1)}{prefix}{fixed}{match.group(3)}" + text[match.end():]
+    if new_text == text:
+        return False
+    changed["package.json"] = (text, new_text)
+    path.write_text(new_text, encoding="utf-8")
+    applied.append({"check_id": "vulnerable_dependency", "file": "package.json", "count": 1,
+                    "package": name, "summary": f"Bumped {name} {old_version} -> {fixed}"})
+    return True
+
+
+def _apply_dependency_bumps(work: Path, changed: dict, applied: list[dict]) -> list[str]:
+    """Bump pinned deps with OSV-advertised fixed versions. Returns bumped names."""
+    bumped_names: list[str] = []
+    try:
+        dep_findings = dependency_findings(work)
+    except Exception:  # noqa: BLE001  # dependency lookup is best-effort
+        return bumped_names
+    for item in dep_findings:
+        if item.get("check_id") != "vulnerable_dependency":
+            continue
+        fixed = item.get("fixed_version")
+        name = _dep_name_from_title(item.get("title", ""))
+        match = re.match(r"(.+?)\s+(\S+)\s+has known vulnerabilities", item.get("title", ""))
+        if not fixed or not match:
+            continue
+        _n, old_version = match.group(1).strip(), match.group(2)
+        did = _bump_requirements(work, name, old_version, fixed, changed, applied)
+        did = _bump_package_json(work, name, old_version, fixed, changed, applied) or did
+        if did:
+            bumped_names.append(name)
+    return bumped_names
+
+
+def _rescan(work: Path, original_findings: list[dict], bumped_names: list[str]) -> tuple[list[dict], int]:
     from .code_scan import scan_files
 
     findings = scan_files(work) + deep_findings(work)
-    dep_findings = [f for f in original_findings
-                    if f.get("check_id", "").startswith("vulnerable_dependency")
-                    or f.get("check_id") == "dependency_check_incomplete"]
+    try:
+        fresh_dep = dependency_findings(work)
+    except Exception:  # noqa: BLE001
+        fresh_dep = []
+    if any(f.get("check_id") == "dependency_check_incomplete" for f in fresh_dep) and original_findings:
+        # Database unreachable: keep originals except packages we bumped.
+        dep_findings = [f for f in original_findings
+                        if (f.get("check_id", "").startswith("vulnerable_dependency")
+                            or f.get("check_id") == "dependency_check_incomplete")
+                        and _dep_name_from_title(f.get("title", "")) not in bumped_names]
+    else:
+        dep_findings = fresh_dep
     score, _grade = score_findings(findings + dep_findings)
     return findings, score
+
+
+SEVERITY_RANK = {"critical": 0, "high": 1, "medium": 2, "low": 3, "info": 4}
+
+
+def _guided_entries(work: Path, stack: str) -> list[dict]:
+    """Guided-fix entries from a fresh deep scan of the original copy."""
+    entries: list[dict] = []
+    for item in deep_findings(work):
+        if item.get("fix_type") != "guided":
+            continue
+        found = re.search(r"Found in: (.+)$", item.get("explanation", ""))
+        locations = []
+        if found:
+            text = found.group(1).removesuffix(".")
+            locations = [part.strip() for part in text.split(",") if part.strip()][:3]
+            locations = [loc for loc in locations if "more" not in loc]
+        entries.append({
+            "check_id": item["check_id"],
+            "title": item["title"],
+            "severity": item["severity"],
+            "locations": locations,
+            "steps": guide_for(item["check_id"], stack) or item["fix"],
+        })
+    entries.sort(key=lambda e: SEVERITY_RANK.get(e["severity"], 9))
+    return entries[:12]
 
 
 def generate(root: Path, original_findings: list[dict], score_before: int) -> dict:
@@ -138,7 +307,9 @@ def generate(root: Path, original_findings: list[dict], score_before: int) -> di
     with tempfile.TemporaryDirectory(prefix="evidara-fixpack-") as tmp:
         work = Path(tmp) / "repo"
         shutil.copytree(root, work, ignore=shutil.ignore_patterns(".git", "node_modules", "__pycache__"))
-        _apply_auto_fixes(work, changed, applied)
+        stack = detect_stack(work)
+        guided = _guided_entries(work, stack)
+        bumped_names = _apply_auto_fixes(work, changed, applied)
 
         # Parse-check patched Python files; revert any that no longer compile.
         reverted: set[str] = set()
@@ -157,16 +328,26 @@ def generate(root: Path, original_findings: list[dict], score_before: int) -> di
         if reverted:
             applied = [entry for entry in applied if entry["file"] not in reverted]
 
-        rescanned, score_after = _rescan(work, original_findings)
+        rescanned, score_after = _rescan(work, original_findings, bumped_names)
         remaining_ids = sorted({f["check_id"] for f in rescanned})
         applied_ids = {entry["check_id"] for entry in applied}
         # The .env file itself stays on disk (we never delete user files);
         # its fix is verified by .gitignore coverage instead of disappearance.
         gitignore_text = _read(work / ".gitignore") or ""
         gitignore_covers_env = ".env" in {line.strip() for line in gitignore_text.splitlines()}
-        verified_ids = {cid for cid in applied_ids
-                        if cid not in remaining_ids or (cid == "committed_env_file" and gitignore_covers_env)}
-        verified = bool(applied) and verified_ids == applied_ids
+        remaining_names = {_dep_name_from_title(f.get("title", "")) for f in rescanned}
+
+        def _entry_verified(entry: dict) -> bool:
+            if entry["check_id"] == "committed_env_file":
+                return gitignore_covers_env
+            if entry["check_id"] == "vulnerable_dependency":
+                return entry.get("package", "") not in remaining_names
+            if entry["check_id"] == "deep_env_example":
+                return (work / ".env.example").exists()
+            return entry["check_id"] not in remaining_ids
+
+        verified = bool(applied) and all(_entry_verified(entry) for entry in applied)
+        files = {rel: new_text for rel, (_orig, new_text) in changed.items()}
 
         patch_parts: list[str] = []
         for rel in sorted(changed):
@@ -185,9 +366,11 @@ def generate(root: Path, original_findings: list[dict], score_before: int) -> di
     return {
         "patch": patch,
         "applied": applied,
+        "guided": guided,
+        "files": files,
         "verified": verified,
         "score_before": score_before,
         "score_after": score_after,
-        "remaining_auto": sorted(applied_ids & set(remaining_ids)),
+        "remaining_auto": sorted(c for c in applied_ids if c in remaining_ids),
         "truncated": truncated,
     }

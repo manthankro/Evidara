@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import hmac
 import ipaddress
 import logging
 import os
@@ -13,13 +15,14 @@ from collections import defaultdict, deque
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager, suppress
 from contextvars import ContextVar
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from threading import BoundedSemaphore, Lock
 from time import monotonic
 from urllib.parse import urlparse
 from uuid import uuid4
 
+import httpx
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
@@ -36,16 +39,24 @@ from .deep_checks import ownership_token, proof_instructions, verification_secre
 from .execution import ScanDeadlineExceeded, run_checks
 from .execution import run_code_scan as scan_repository
 from .fixpack import generate as _generate_fixpack
+from .github_app import GitHubAppError
+from .github_app import config_from_env as _github_config
+from .github_app import create_fix_pr as _create_github_pr
 from .i18n import localized_findings
 from .paywall import code_is_valid, lock, unlock_code, unlock_secret
 from .pdf_report import render_pdf
 from .scoring import score_findings
 from .storage import (
     check_storage,
+    create_monitor,
+    deactivate_monitor,
     delete_report,
+    due_monitor_ids,
+    get_monitor,
     get_report,
     initialize,
     purge_expired,
+    record_monitor_run,
     report_expiry,
     save_report,
 )
@@ -65,7 +76,8 @@ def _rid() -> str:
 
 _METRICS = {"scans_total": 0, "scans_failed": 0, "code_scans_total": 0, "code_scans_failed": 0,
             "jobs_total": 0, "unlock_success": 0, "unlock_failed": 0, "deletions_total": 0,
-            "fixpacks_total": 0, "fixpacks_failed": 0}
+            "fixpacks_total": 0, "fixpacks_failed": 0, "fixprs_total": 0, "fixprs_failed": 0,
+            "monitors_total": 0}
 _METRICS_LOCK = Lock()
 
 
@@ -97,13 +109,25 @@ async def lifespan(_app: FastAPI):
             except (sqlite3.Error, OSError):
                 log.error("Scheduled report cleanup failed; will retry next hour.")
 
+    async def monitor_loop():
+        while True:
+            await asyncio.sleep(60)
+            try:
+                await asyncio.to_thread(_run_due_monitors)
+            except Exception as exc:  # noqa: BLE001  # keep the loop alive; details in log type only
+                log.warning("monitor loop failed error_type=%s", type(exc).__name__)
+
     task = asyncio.create_task(cleanup())
+    monitor_task = asyncio.create_task(monitor_loop())
     try:
         yield
     finally:
         task.cancel()
+        monitor_task.cancel()
         with suppress(asyncio.CancelledError):
             await task
+        with suppress(asyncio.CancelledError):
+            await monitor_task
 
 
 app = FastAPI(title="Evidara", version=__version__,
@@ -193,6 +217,18 @@ class CodeScanRequest(BaseModel):
     lang: str | None = Field(default=None, max_length=8)
 
 
+class MonitorRequest(BaseModel):
+    target: str = Field(min_length=3, max_length=2048)
+    kind: str | None = Field(default=None, pattern=r"^(code|website)$")
+    consent: StrictBool
+    webhook_url: str | None = Field(default=None, max_length=2048)
+
+
+class FixPrRequest(BaseModel):
+    installation_id: str = Field(min_length=1, max_length=20, pattern=r"^\d+$")
+    consent: StrictBool
+
+
 def _create_code_report(payload: CodeScanRequest) -> dict:
     """Run a repository scan, save the report, and return its presented view."""
     started = monotonic()
@@ -241,7 +277,8 @@ def create_code_scan(payload: CodeScanRequest, request: Request) -> dict:
 def get_config() -> dict:
     email = os.getenv("EVIDARA_BOOKING_EMAIL", "").strip()
     valid = re.fullmatch(r"[A-Za-z0-9._+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}", email)
-    return {"booking_email": email if valid else None, "docs_enabled": _DOCS_ENABLED}
+    return {"booking_email": email if valid else None, "docs_enabled": _DOCS_ENABLED,
+            "github_pr_enabled": _github_config() is not None}
 
 
 @app.post("/api/verification")
@@ -502,6 +539,32 @@ def export_pdf(scan_id: str, request: Request, unlock: str | None = None, lang: 
                     headers={"Content-Disposition": f'attachment; filename="evidara-{report["id"]}.pdf"'})
 
 
+def _generate_for_report(report: dict) -> tuple[dict, str, str]:
+    """Clone the report's public repo (temp dir), generate a fix pack.
+
+    Caller must hold a scan slot. Returns (fixpack_result, owner, repo).
+    """
+    domain = str(report.get("domain") or "")
+    if not domain.startswith("github.com/"):
+        raise HTTPException(422, "Fix packs are available for GitHub code scans only.")
+    try:
+        owner, repo = _parse_repo(f"https://{domain.removeprefix('https://')}")
+    except ValueError as exc:
+        raise HTTPException(422, "This report does not contain a valid public GitHub repository.") from exc
+    with tempfile.TemporaryDirectory(prefix="evidara-fixpack-") as folder:
+        try:
+            _git_clone(owner, repo, Path(folder))
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        try:
+            result = _generate_fixpack(Path(folder) / "repo", report.get("findings", []),
+                                        int(report.get("score", 0)))
+        except (OSError, RuntimeError) as exc:
+            log.warning("fix-pack generation failed error_type=%s request_id=%s", type(exc).__name__, _rid())
+            raise HTTPException(502, "The fix pack could not be generated safely. Try again later.") from exc
+    return result, owner, repo
+
+
 @app.post("/api/scans/{scan_id}/fix-pack")
 def create_fix_pack(scan_id: str, request: Request) -> dict:
     """Generate a verified fix pack (.patch) for a GitHub code-scan report.
@@ -511,13 +574,6 @@ def create_fix_pack(scan_id: str, request: Request) -> dict:
     plus before/after scores. The original repository is never modified.
     """
     report = _require_unlock(scan_id, None, request)
-    domain = str(report.get("domain") or "")
-    if not domain.startswith("github.com/"):
-        raise HTTPException(422, "Fix packs are available for GitHub code scans only.")
-    try:
-        owner, repo = _parse_repo(f"https://{domain.removeprefix('https://')}")
-    except ValueError as exc:
-        raise HTTPException(422, "This report does not contain a valid public GitHub repository.") from exc
     client_ip = _client_ip(request)
     rate_key = "fixpack:" + client_ip
     _rate_limit(rate_key, 10)
@@ -525,24 +581,197 @@ def create_fix_pack(scan_id: str, request: Request) -> dict:
         _refund_rate_limit(rate_key)
         raise HTTPException(503, "Scan capacity is busy. Please try again later.", headers={"Retry-After": "5"})
     try:
-        with tempfile.TemporaryDirectory(prefix="evidara-fixpack-") as folder:
-            try:
-                _git_clone(owner, repo, Path(folder))
-            except ValueError as exc:
-                raise HTTPException(422, str(exc)) from exc
-            try:
-                result = _generate_fixpack(Path(folder) / "repo", report.get("findings", []),
-                                            int(report.get("score", 0)))
-            except (OSError, RuntimeError) as exc:
-                log.warning("fix-pack generation failed error_type=%s request_id=%s", type(exc).__name__, _rid())
-                raise HTTPException(502, "The fix pack could not be generated safely. Try again later.") from exc
+        result, _owner, _repo = _generate_for_report(report)
         _bump("fixpacks_total")
-        return {"report_id": report["id"], **result}
+        public_result = {key: value for key, value in result.items() if key != "files"}
+        return {"report_id": report["id"], **public_result}
     except HTTPException:
         _bump("fixpacks_failed")
         raise
     finally:
         _scan_slots.release()
+
+
+@app.post("/api/scans/{scan_id}/fix-pack/pr")
+def create_fix_pack_pr(scan_id: str, payload: FixPrRequest, request: Request) -> dict:
+    """Open a GitHub pull request containing the verified fix pack.
+
+    Requires the Evidara GitHub App (EVIDARA_GITHUB_APP_ID +
+    EVIDARA_GITHUB_APP_PRIVATE_KEY) installed on the repository. Fixes land
+    on a new evidara/fixes-* branch only — never the default branch.
+    """
+    if payload.consent is not True:
+        raise HTTPException(400, "Please confirm you own this repository or administer its GitHub App installation.")
+    if _github_config() is None:
+        raise HTTPException(503, "GitHub fix PRs are not configured on this server.")
+    report = _require_unlock(scan_id, None, request)
+    client_ip = _client_ip(request)
+    rate_key = "fixpr:" + client_ip
+    _rate_limit(rate_key, 5)
+    if not _scan_slots.acquire(blocking=False):
+        _refund_rate_limit(rate_key)
+        raise HTTPException(503, "Scan capacity is busy. Please try again later.", headers={"Retry-After": "5"})
+    try:
+        result, owner, repo = _generate_for_report(report)
+        files = result.get("files") or {}
+        if not files:
+            raise HTTPException(422, "No automatic fixes are available for this report to open a pull request.")
+        branch = f"evidara/fixes-{uuid4().hex[:8]}"
+        applied_lines = "\n".join(
+            f"- `{entry['file']}` — {entry['summary']}" for entry in result.get("applied", []))
+        guided_lines = "\n".join(
+            f"- **{entry['title']}** ({', '.join(entry['locations'])})" for entry in result.get("guided", [])[:10])
+        body = (
+            "Evidara verified fix pack. Each change below was applied to a disposable copy "
+            "and verified by re-scanning before this PR was opened.\n\n"
+            f"**Score: {result['score_before']} → {result['score_after']}**"
+            f"{' (all fixes verified)' if result.get('verified') else ' (verification partial — review carefully)'}\n\n"
+            f"### Auto-fixes in this PR\n{applied_lines}\n\n"
+            + (f"### Still needs your attention (guided)\n{guided_lines}\n\n" if guided_lines else "")
+            + "Review every file before merging. Secrets were not included; values belong in environment variables."
+        )
+        try:
+            pr_url = _create_github_pr(owner, repo, payload.installation_id, files, branch,
+                                       f"Evidara fix pack ({len(files)} file(s), score {result['score_before']}→{result['score_after']})",
+                                       body)
+        except GitHubAppError as exc:
+            log.warning("github fix PR failed error_type=%s request_id=%s", type(exc).__name__, _rid())
+            raise HTTPException(502, "GitHub pull request creation failed. Check the Evidara GitHub App installation on this repository and try again.") from exc
+        _bump("fixprs_total")
+        return {"pr_url": pr_url, "branch": branch, "files_changed": sorted(files),
+                "score_before": result["score_before"], "score_after": result["score_after"]}
+    except HTTPException:
+        _bump("fixprs_failed")
+        raise
+    finally:
+        _scan_slots.release()
+
+
+# ---------- recurring monitors ----------
+
+def _monitor_interval() -> timedelta:
+    try:
+        hours = int(os.getenv("EVIDARA_MONITOR_INTERVAL_HOURS", "24"))
+    except ValueError:
+        hours = 24
+    return timedelta(hours=max(1, min(720, hours)))
+
+
+def _monitor_hash(token: str) -> str:
+    return hashlib.sha256(token.encode()).hexdigest()
+
+
+def _validated_webhook(url: str | None) -> str | None:
+    if not url:
+        return None
+    parsed = urlparse(url)
+    host = parsed.hostname or ""
+    if parsed.scheme != "https" or not host or host in ("localhost",) or host.endswith(".local"):
+        raise HTTPException(422, "Webhook URL must be a public https URL.")
+    try:
+        addr = ipaddress.ip_address(host)
+        if not addr.is_global:
+            raise HTTPException(422, "Webhook URL must be a public https URL.")
+    except ValueError:
+        pass
+    return url
+
+
+def _load_monitor(monitor_id: str, token: str | None) -> dict:
+    monitor = get_monitor(monitor_id)
+    if monitor is None or not token or not hmac.compare_digest(_monitor_hash(token), monitor["manage_hash"]):
+        raise HTTPException(404, "Monitor not found.")
+    return monitor
+
+
+@app.post("/api/monitors", status_code=201)
+def create_monitor_endpoint(payload: MonitorRequest, request: Request) -> dict:
+    """Register a recurring scan (website or GitHub repo) with consent."""
+    if payload.consent is not True:
+        raise HTTPException(400, "Please confirm you own this site/repository or have permission to monitor it.")
+    _rate_limit("monitor:" + _client_ip(request), 20)
+    target = payload.target.strip()
+    kind = payload.kind
+    if kind is None:
+        kind = "code" if re.match(r"^(?:www\.)?github\.com/", target, re.IGNORECASE) or "github.com/" in target else "website"
+    webhook = _validated_webhook(payload.webhook_url)
+    if kind == "code":
+        normalized = target if target.startswith("http") else "https://" + target.removeprefix("www.")
+        try:
+            _parse_repo(normalized)
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        stored_target = normalized.removesuffix("/")
+    else:
+        try:
+            stored_target = validate_target(target, resolve=False)
+        except ValueError as exc:
+            raise HTTPException(422, "Enter a valid public website to monitor.") from exc
+    token = uuid4().hex
+    monitor_id = str(uuid4())
+    now = datetime.now(UTC)
+    create_monitor({
+        "id": monitor_id, "manage_hash": _monitor_hash(token), "kind": kind,
+        "target": stored_target, "webhook_url": webhook,
+        "consent_at": now.isoformat(), "created_at": now.isoformat(),
+        "next_run_at": (now + _monitor_interval()).isoformat(),
+    })
+    _bump("monitors_total")
+    return {"id": monitor_id, "manage_token": token, "kind": kind, "target": stored_target,
+            "next_run_at": (now + _monitor_interval()).isoformat()}
+
+
+@app.get("/api/monitors/{monitor_id}")
+def read_monitor(monitor_id: str, token: str | None = None) -> dict:
+    monitor = _load_monitor(monitor_id, token)
+    return {"id": monitor["id"], "kind": monitor["kind"], "target": monitor["target"],
+            "active": bool(monitor["active"]), "created_at": monitor["created_at"],
+            "next_run_at": monitor["next_run_at"], "last_run_at": monitor["last_run_at"],
+            "last_score": monitor["last_score"], "last_report_id": monitor["last_report_id"],
+            "webhook_configured": bool(monitor["webhook_url"])}
+
+
+@app.delete("/api/monitors/{monitor_id}", status_code=204)
+def delete_monitor(monitor_id: str, token: str | None = None) -> Response:
+    _load_monitor(monitor_id, token)
+    deactivate_monitor(monitor_id)
+    return Response(status_code=204)
+
+
+def _run_due_monitors() -> None:
+    """Run due recurring scans (called from the lifespan thread)."""
+    now = datetime.now(UTC)
+    for monitor_id in due_monitor_ids(now.isoformat(), limit=3):
+        monitor = get_monitor(monitor_id)
+        if monitor is None or not monitor["active"]:
+            continue
+        previous_score = monitor["last_score"]
+        score: int | None = None
+        report_id: str | None = None
+        if _scan_slots.acquire(blocking=False):
+            try:
+                if monitor["kind"] == "code":
+                    report = _create_code_report(CodeScanRequest(repo_url=monitor["target"], consent=True))
+                else:
+                    report = _create_report(ScanRequest(url=monitor["target"], consent=True))
+                score = int(report.get("score", 0))
+                report_id = str(report.get("id") or "") or None
+            except Exception as exc:  # noqa: BLE001  # monitor must survive bad targets
+                log.warning("monitor scan failed monitor_id=%s error_type=%s", monitor_id, type(exc).__name__)
+            finally:
+                _scan_slots.release()
+        ran_at = datetime.now(UTC)
+        record_monitor_run(monitor_id, score, report_id, ran_at.isoformat(),
+                           (ran_at + _monitor_interval()).isoformat())
+        if (monitor["webhook_url"] and score is not None and previous_score is not None
+                and score < previous_score):
+            try:
+                httpx.post(monitor["webhook_url"], timeout=5, trust_env=False, json={
+                    "event": "evidara_monitor_score_drop", "monitor_id": monitor_id,
+                    "kind": monitor["kind"], "target": monitor["target"],
+                    "previous_score": previous_score, "score": score, "report_id": report_id})
+            except Exception as exc:  # noqa: BLE001  # webhooks are best-effort
+                log.warning("monitor webhook failed error_type=%s", type(exc).__name__)
 
 
 # ---------- asynchronous scan jobs ----------
