@@ -214,6 +214,14 @@ Body `{"repo_url": "https://github.com/owner/repo", "consent": true}`. Returns a
 
 For GitHub code-scan reports only. Re-clones the public repo into a temporary directory, applies templated auto-fixes to the copy (never the original), re-scans to verify, and returns `{"patch", "applied[]", "verified", "score_before", "score_after", "remaining_auto", "truncated"}`. The patch is a unified diff for `git apply`. Gated by the same unlock rules as exports (402 when the paid tier is on and locked), rate-limited to 10/hour per client, and counted in `evidara_fixpacks_total`. Website reports return 422.
 
+### `POST /api/scans/{scan_id}/fix-pack/pr`
+
+Requires the Evidara GitHub App (`EVIDARA_GITHUB_APP_ID` + `EVIDARA_GITHUB_APP_PRIVATE_KEY`) installed on the repository; returns 503 when unconfigured. Body `{"installation_id": "12345", "consent": true}`. Generates the verified fix pack, commits each changed file to a new `evidara/fixes-*` branch, and opens a pull request — never pushes to the default branch. Returns `{"pr_url", "branch", "files_changed", "score_before", "score_after"}`.
+
+### Recurring monitors
+
+`POST /api/monitors` (`{"target", "kind"?: "code"|"website", "consent": true, "webhook_url"?}`) — consent-based recurring scans with a one-time manage token. `GET`/`DELETE /api/monitors/{id}?token=` read or deactivate. Score-drop webhooks fire on score regression (public https URLs only).
+
 ### `POST /api/code-scans/async`
 
 Queues the same repository scan (identical consent, rate-limit and capacity rules). **202 response:** `{"job_id": "...", "status": "queued"}`. Poll `GET /api/scan-jobs/{job_id}`; on `done`, fetch the report with `GET /api/scans/{report_id}`.
