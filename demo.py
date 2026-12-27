@@ -35,6 +35,38 @@ checks.public_addresses = lambda host: ["93.184.216.34"]
 main.run_checks = lambda *args: [dict(item) for item in SAMPLE]
 main.scan_repository = lambda url: ("github.com/demo/app", [dict(item) for item in SAMPLE])
 
+
+def _allow_preview_embedding(app):
+    """Demo/preview only: drop frame blockers so embedded preview panes can show the UI.
+
+    Production (evidara.main) keeps `X-Frame-Options: DENY` and
+    `frame-ancestors 'none'`. This demo serves synthetic data only, so
+    allowing it to be embedded (e.g. in a hosted preview pane) is safe.
+    """
+    async def wrapped(scope, receive, send):
+        if scope["type"] != "http":
+            await app(scope, receive, send)
+            return
+
+        async def send_with_preview_headers(message):
+            if message["type"] == "http.response.start":
+                headers = []
+                for key, value in message["headers"]:
+                    if key.lower() == b"x-frame-options":
+                        continue
+                    if key.lower() == b"content-security-policy":
+                        value = value.replace(b"frame-ancestors 'none'", b"frame-ancestors *")
+                    headers.append((key, value))
+                message = {**message, "headers": headers}
+            await send(message)
+
+        await app(scope, receive, send_with_preview_headers)
+
+    return wrapped
+
+
+main.app = _allow_preview_embedding(main.app)
+
 if __name__ == "__main__":
     print("\nEvidara DEMO MODE: sample findings only, nothing real is scanned.")
     print("Open http://127.0.0.1:8000")
