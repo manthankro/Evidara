@@ -126,4 +126,4 @@ if __name__ == "__main__":
     print("\nEvidara DEMO MODE: sample findings only, nothing real is scanned.")
     print("Open http://127.0.0.1:8000")
     print(f"To unlock a report: set EVIDARA_UNLOCK_SECRET={SECRET}  then  python -m evidara.unlock REPORT_ID\n")
-    uvicorn.run(main.app, host="127.0.0.1", port=8000, log_level="warning")
+    uvicorn.run(main.app, host=os.environ.get("EVIDARA_DEMO_HOST", "127.0.0.1"), port=8000, log_level="warning")
