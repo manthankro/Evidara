@@ -7,7 +7,7 @@ import re
 import socket
 import ssl
 import threading
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from html.parser import HTMLParser
 from http.cookies import CookieError, SimpleCookie
 from time import monotonic
@@ -394,7 +394,7 @@ def _cert_expiry_finding(cert: dict, *, verified: bool) -> dict:
             "hostname mismatch, a certificate that is not yet valid, or an untrusted chain.",
             "Ask the hosting provider to verify the certificate, hostname, and full chain.",
             "Website developer", "high")
-    if days <= 30:
+    if expires <= now + timedelta(days=30):
         return finding("tls_expiry", "high", f"TLS certificate expires in about {days} days",
             "A certificate close to expiry can interrupt secure browsing if it is not renewed.",
             "Confirm automatic renewal and verify the certificate after renewal.", "Website developer", "high")
