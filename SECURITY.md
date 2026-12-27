@@ -13,7 +13,7 @@ Use GitHub's private vulnerability reporting for this repository:
 Do not include secrets or customer data in a public issue. Include reproduction steps, impact, and a safe proof of concept.
 (Repository maintainers: enable it under Settings -> Security -> "Private vulnerability reporting" if the form is unavailable.)
 
-Maintainer settings checklist (Settings -> Security / Branches): enable private vulnerability reporting, Dependabot alerts, and automated security fixes; protect `main` requiring the CI checks; and disconnect any legacy Vercel Git integration for this repository (`vercel.json` sets `git.deploymentEnabled: false`, but removing the project link is cleaner — this app is not deployed on Vercel).
+Maintainer settings checklist (Settings -> Security / Branches): enable private vulnerability reporting, Dependabot alerts, and automated security fixes; protect `main` requiring the CI checks; disable CodeQL default setup (the advanced workflow in ci.yml covers it; running both duplicates scans), and disconnect any legacy Vercel Git integration for this repository (`vercel.json` sets `git.deploymentEnabled: false`, but removing the project link is cleaner — this app is not deployed on Vercel).
 
 ## Operational guidance
 

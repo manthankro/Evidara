@@ -32,7 +32,7 @@ from .config import ConfigError
 from .deep_checks import ownership_token, proof_instructions, verification_secret
 from .execution import ScanDeadlineExceeded, run_checks
 from .execution import run_code_scan as scan_repository
-from .paywall import code_is_valid, lock, unlock_secret
+from .paywall import code_is_valid, lock, unlock_code, unlock_secret
 from .pdf_report import render_pdf
 from .scoring import score_findings
 from .storage import (
@@ -414,13 +414,15 @@ class UnlockRequest(BaseModel):
 def unlock_report(scan_id: str, payload: UnlockRequest, request: Request) -> JSONResponse:
     """Exchange an unlock code (posted, not a URL) for a report-scoped cookie."""
     report = _load_report(scan_id)
-    if not unlock_secret():
+    secret = unlock_secret()
+    if not secret:
         return JSONResponse({"unlocked": True, "locked": False})
     if not _is_unlocked(scan_id, payload.code, request, allow_cookie=False):
         _bump("unlock_failed")
         raise HTTPException(402, "That code did not match this report.")
     response = JSONResponse({"unlocked": True, "locked": False})
-    response.set_cookie(UNLOCK_COOKIE, payload.code.strip().upper(), max_age=90 * 24 * 3600,
+    # Cookie value is re-derived server-side, never the client-supplied string.
+    response.set_cookie(UNLOCK_COOKIE, unlock_code(report["id"], secret), max_age=90 * 24 * 3600,
                         path=f"/api/scans/{report['id']}", httponly=True, samesite="lax",
                         secure=_request_is_https(request))
     _bump("unlock_success")
