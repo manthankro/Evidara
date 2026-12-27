@@ -3,7 +3,7 @@
 **Status:** MVP HTTP contract source of truth  
 **Base path:** same-origin `/api`  
 **Format:** JSON, except static pages and PDF download
-**Last reviewed:** 2026-10-28
+**Last reviewed:** 2026-12-27
 
 ## 1. Conventions
 
@@ -87,7 +87,11 @@ Score weights: critical 15, high 8, medium 4, low 2, info 0; score is clamped to
 | `400` | Consent is not `true` |
 | `422` | Invalid request fields, invalid URL, or unsafe/non-public destination |
 | `429` | Per-client hourly scan limit reached |
+| `402` | Report is locked; unlock cookie/code required for downloads |
+| `403` | Ownership proof missing for a deep scan |
 | `502` | Scan could not complete safely; internal exception detail is not returned |
+| `503` | Capacity busy, storage unavailable, or server configuration invalid |
+| `504` | Whole-scan deadline exceeded; no report was saved |
 
 FastAPI request validation errors use its standard 422 JSON validation body. Application errors use `{"detail":"..."}`. Clients should not rely on exact prose for branching.
 
@@ -135,8 +139,13 @@ No report listing, search, pagination, or filtering endpoint exists in MVP.
 | `EVIDARA_MAX_SCANS_PER_HOUR` | `5` | Per-client process-local scan limit |
 | `EVIDARA_TIMEOUT_SECONDS` | `8` | Per-network-operation timeout |
 | `EVIDARA_USER_AGENT` | `Evidara/0.1 (authorized passive checks)` | Scanner identification |
+| `EVIDARA_CODE_SCAN_DEADLINE_SECONDS` | `120` | Repository code-scan child deadline (30-300) |
+| `EVIDARA_ENABLE_DOCS` | `true` local / `false` in Docker | Serve `/docs`, `/redoc`, OpenAPI |
+| `EVIDARA_TRUSTED_PROXIES` | _(unset)_ | Comma-separated proxy IPs/CIDRs; only their `X-Forwarded-For` is honoured for rate limiting |
+| `EVIDARA_VERIFY_SECRET` | _(unset)_ | Enables ownership-verified deep checks (16+ chars if set) |
+| `EVIDARA_UNLOCK_SECRET` | _(unset)_ | Enables paid report lock (16+ chars if set) |
 
-No secret is currently required. Values are read from the process environment; `.env` files are not automatically loaded.
+No secret is required for basic scans. Values are read from the process environment (no automatic `.env` loading) and validated at startup/readiness in `evidara/config.py`; invalid values fail fast.
 
 ## 7. Privacy and failure behavior
 
@@ -187,4 +196,6 @@ All report responses add `analysis`: `risk_level`, `headline_en/hi`, `summary_en
 
 ## Paid tier
 
-When `EVIDARA_UNLOCK_SECRET` is set, report responses include `locked`, and locked ones also `locked_count`, `free_issue_count` and per-finding `locked`. `GET /api/scans/{id}?unlock=CODE` returns the full report for a valid code (`unlock_invalid: true` on a wrong one). `export.json` and `export.pdf` accept `?unlock=CODE` and return 402 otherwise.
+When `EVIDARA_UNLOCK_SECRET` is set, report responses include `locked`, and locked ones also `locked_count`, `free_issue_count` and per-finding `locked`. Preferred unlock flow: `POST /api/scans/{id}/unlock` with `{"code": "..."}` exchanges the code for an HttpOnly, report-scoped cookie (subsequent reads/downloads need no secret in the URL; wrong codes return 402 and are rate-limited). `GET /api/scans/{id}?unlock=CODE` remains supported for compatibility and also returns the full report for a valid code (`unlock_invalid: true` on a wrong one). `export.json` and `export.pdf` accept the cookie or `?unlock=CODE` and return 402 otherwise.
+
+All report responses also carry a server-computed top-level `partial` boolean (true when any selected check could not complete) plus `analysis.coverage.partial` with the same value, so clients need not duplicate the incomplete-check list.

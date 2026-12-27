@@ -2,6 +2,15 @@
 
 Entries describe repository work, not published releases or production deployments.
 
+## 2026-12-27 — hardening, accuracy and deployment pass
+
+- Browser observation: target-host Chromium pinning, per-request host revalidation, capped response-body capture, same-registrable-domain (api.*) endpoint analysis, 2xx sensitive-field detection including `access_token`-style keys.
+- Execution: website and code scans both run in environment-scrubbed disposable subprocesses with process-group kills and internal budgets so optional stages return partial findings instead of losing the report.
+- Accuracy: www/apex canonical redirects allowed and re-pinned (redirect queries stripped), expired certificates classified correctly, SameSite value validation, multi-CSP frame-ancestors handling, DMARC whitespace tolerance, deduplicated DNS-incomplete findings, bounded-GET security.txt probe.
+- Code scans: live clone disk quota, config/text-file secret scanning, minified-line windowing, expanded secret formats, batched/validated OSV checks with explicit incomplete results (incl. Pipfile.lock).
+- Platform: fail-fast config validation with trusted-proxy-aware rate limiting, WAL SQLite with logical read-side expiry and `user_version` migrations, cookie-based report unlock (`POST /api/scans/{id}/unlock`, legacy `?unlock=` links auto-exchanged), docs gating, HSTS/Permissions-Policy on the app itself.
+- Deployment/CI: Docker image installs `git` (optional Playwright via `INSTALL_BROWSER=1`), healthcheck and hardened Compose; CI matrix Python 3.11-3.13 with `pip check` and a Docker build/health smoke; Dependabot for pip/actions/docker.
+
 ## Unreleased — brand and documentation
 
 - Added original perimeter-K vector lockups, symbol, favicon and social artwork.

@@ -3,12 +3,17 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
 import re
+import signal
 import subprocess
 import tempfile
+import time
 from contextlib import nullcontext
 from pathlib import Path
+
+log = logging.getLogger(__name__)
 
 import httpx
 
@@ -17,7 +22,12 @@ from .secret_patterns import secret_types
 
 REPO_URL = re.compile(r"^https://github\.com/([A-Za-z0-9_.-]{1,100})/([A-Za-z0-9_.-]{1,100}?)(?:\.git)?/?$")
 SKIP_DIRS = {".git", "node_modules", "vendor", "dist", "build", ".next", "venv", ".venv", "__pycache__"}
-CODE_EXT = {".js", ".jsx", ".ts", ".tsx", ".mjs", ".py", ".php", ".rb", ".go", ".java", ".html", ".vue", ".svelte"}
+CODE_EXT = {".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs", ".py", ".php", ".rb", ".go", ".java", ".kt", ".cs",
+            ".html", ".htm", ".vue", ".svelte", ".swift", ".scala", ".pl", ".pm"}
+# Secrets live in config/data files too; scan any small text file for known
+# secret formats even when code-pattern rules do not apply to it.
+TEXT_EXT = CODE_EXT | {".json", ".yaml", ".yml", ".toml", ".ini", ".cfg", ".conf", ".config", ".xml",
+                       ".sh", ".bash", ".zsh", ".ps1", ".properties", ".txt", ".env", ".pem", ".key"}
 MAX_FILES, MAX_FILE_BYTES, MAX_REPO_BYTES = 3000, 1_000_000, 150_000_000
 PLACEHOLDER = re.compile(r"example|your[_-]|xxx|changeme|placeholder|dummy|process\.env|os\.environ|<.*>", re.IGNORECASE)
 
@@ -63,23 +73,61 @@ def parse_repo(url: str) -> tuple[str, str]:
     return owner, repo
 
 
-def clone(owner: str, repo: str, destination: Path) -> None:
-    env = {"PATH": os.environ.get("PATH", ""), "GIT_TERMINAL_PROMPT": "0", "HOME": str(destination)}
-    try:
-        subprocess.run([
-            "git", "clone", "--depth", "1", "--no-tags", "--single-branch", "--filter=blob:limit=1m",
-            "--config", "core.hooksPath=/dev/null",
-            "--config", "core.symlinks=false",
-            "--config", "core.fsmonitor=false",
-            "--config", "submodule.recurse=false",
-            "--config", "protocol.allow=https",
-            "--", f"https://github.com/{owner}/{repo}.git",
-            str(destination / "repo"),
-        ], check=True, timeout=60, env=env,
-            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    except (subprocess.SubprocessError, OSError) as exc:
-        raise ValueError("The repository could not be fetched. It may be private, missing or too large.") from exc
+def _tree_size(root: Path) -> int:
+    total = 0
+    for folder, _dirs, names in os.walk(root):
+        for name in names:
+            try:
+                total += Path(folder, name).stat().st_size
+            except OSError:
+                continue
+    return total
 
+
+def clone(owner: str, repo: str, destination: Path) -> None:
+    """Shallow-clone with a live disk quota: poll the checkout size while git
+    runs and kill the whole process group once it exceeds the scan budget,
+    instead of discovering an oversized repo only after it has filled disk."""
+    env = {"PATH": os.environ.get("PATH", ""), "GIT_TERMINAL_PROMPT": "0", "HOME": str(destination)}
+    command = [
+        "git", "clone", "--depth", "1", "--no-tags", "--single-branch", "--filter=blob:limit=1m",
+        "--config", "core.hooksPath=/dev/null",
+        "--config", "core.symlinks=false",
+        "--config", "core.fsmonitor=false",
+        "--config", "submodule.recurse=false",
+        "--config", "protocol.allow=https",
+        "--", f"https://github.com/{owner}/{repo}.git",
+        str(destination / "repo"),
+    ]
+    try:
+        process = subprocess.Popen(command, env=env, stdout=subprocess.DEVNULL,
+                                   stderr=subprocess.DEVNULL, start_new_session=True)
+    except OSError as exc:
+        log.warning("git clone launch failed error_type=%s", type(exc).__name__)
+        raise ValueError("The repository could not be fetched. It may be private, missing or too large.") from exc
+    deadline = time.monotonic() + 60
+    quota = MAX_REPO_BYTES + 16 * 1024 * 1024  # checkout plus .git overhead slack
+    try:
+        while process.poll() is None:
+            if time.monotonic() > deadline or _tree_size(destination) > quota:
+                break
+            time.sleep(0.2)
+        if process.poll() is None:
+            try:
+                os.killpg(process.pid, signal.SIGKILL)
+            except (ProcessLookupError, PermissionError, AttributeError):
+                process.kill()
+            process.wait()
+            log.warning("git clone stopped code=%s", "timeout_or_quota")
+            raise ValueError("The repository could not be fetched. It may be private, missing or too large.")
+        if process.returncode:
+            log.warning("git clone failed stage=clone exit=%s", process.returncode)
+            raise ValueError("The repository could not be fetched. It may be private, missing or too large.")
+    except ValueError:
+        raise
+    except OSError as exc:
+        log.warning("git clone failed error_type=%s", type(exc).__name__)
+        raise ValueError("The repository could not be fetched. It may be private, missing or too large.") from exc
 
 def _files(root: Path):
     total = count = 0
@@ -111,20 +159,30 @@ def scan_files(root: Path) -> list[dict]:
             if re.search(r"(?m)^[A-Z][A-Z0-9_]*\s*=\s*[^\s#]+", path.read_text("utf-8", "replace")):
                 hits.setdefault("committed_env", []).append(rel)
             continue
-        if path.suffix.lower() not in CODE_EXT and path.name not in ("Dockerfile",):
+        suffix = path.suffix.lower()
+        if suffix not in TEXT_EXT and path.name not in ("Dockerfile", ".gitignore"):
             continue
-        text = path.read_text("utf-8", "replace")
+        try:
+            raw = path.read_bytes()
+        except OSError:
+            continue
+        if b"\x00" in raw[:8192]:
+            continue  # binary content mislabelled with a text suffix
+        text = raw.decode("utf-8", "replace")
         for label in secret_types(text):
             hits.setdefault("secret:" + label, []).append(rel)
+        if suffix not in CODE_EXT and path.name != "Dockerfile":
+            continue  # config/data files: known-secret formats only, no code rules
         for number, line in enumerate(text.splitlines(), 1):
-            if len(line) > 2000:
-                continue
-            for rule_id, _s, _c, _t, pattern, exts, _e, _f in RULES:
-                if (exts is None or path.suffix.lower() in exts) and re.search(pattern, line):
-                    hits.setdefault(rule_id, []).append(f"{rel}:{number}")
-            match = HARDCODED.search(line)
-            if match and not PLACEHOLDER.search(match[1]) and not PLACEHOLDER.search(line):
-                hits.setdefault("hardcoded_secret", []).append(f"{rel}:{number}")
+            # Minified files are one huge line; window them instead of skipping.
+            windows = [line] if len(line) <= 2000 else [line[i:i + 1000] for i in range(0, len(line), 1000)]
+            for window in windows:
+                for rule_id, _s, _c, _t, pattern, exts, _e, _f in RULES:
+                    if (exts is None or suffix in exts) and re.search(pattern, window):
+                        hits.setdefault(rule_id, []).append(f"{rel}:{number}")
+                match = HARDCODED.search(window)
+                if match and not PLACEHOLDER.search(match[1]) and not PLACEHOLDER.search(window):
+                    hits.setdefault("hardcoded_secret", []).append(f"{rel}:{number}")
     findings = []
     for key, where in hits.items():
         where = sorted(set(where))
@@ -146,7 +204,12 @@ def scan_files(root: Path) -> list[dict]:
     return findings
 
 
-def _packages(root: Path) -> list[tuple[str, str, str]]:
+MAX_OSV_PACKAGES = 1000
+OSV_BATCH = 250
+
+
+def _packages_with_status(root: Path) -> tuple[list[tuple[str, str, str]], bool]:
+    """Returns (packages, truncated). Truncation must be surfaced, never silent."""
     found: list[tuple[str, str, str]] = []
     for path in _files(root):
         try:
@@ -156,51 +219,76 @@ def _packages(root: Path) -> list[tuple[str, str, str]]:
                         found.append(("npm", key.rsplit("node_modules/", 1)[1], value["version"]))
             elif path.name == "requirements.txt":
                 for line in path.read_text("utf-8", "replace").splitlines():
-                    match = re.match(r"^([A-Za-z0-9_.-]+)==([A-Za-z0-9_.+-]+)", line.strip())
+                    match = re.match(r"^([A-Za-z0-9_.-]+)(?:\[[^\]]+\])?==([A-Za-z0-9_.+-]+)", line.strip())
                     if match:
                         found.append(("PyPI", match[1], match[2]))
+            elif path.name == "Pipfile.lock":
+                data = json.loads(path.read_text("utf-8"))
+                for section in ("default", "develop"):
+                    for name, value in (data.get(section) or {}).items():
+                        version = str(value.get("version", "")).lstrip("=")
+                        if version:
+                            found.append(("PyPI", name, version))
         except (ValueError, AttributeError):
             continue
-    return sorted(set(found))[:1000]
+    unique = sorted(set(found))
+    return unique[:MAX_OSV_PACKAGES], len(unique) > MAX_OSV_PACKAGES
+
+
+def _packages(root: Path) -> list[tuple[str, str, str]]:
+    packages, _truncated = _packages_with_status(root)
+    return packages
+
+
+def _dependency_incomplete(reason: str) -> dict:
+    return finding("dependency_check_incomplete", "info", "Dependencies could not be fully checked",
+                   reason + " This is not a pass.", "Retry the scan later.", "Developer", "low")
 
 
 def dependency_findings(root: Path, client: httpx.Client | None = None) -> list[dict]:
-    packages = _packages(root)
+    packages, truncated = _packages_with_status(root)
     if not packages:
         return []
+    findings = []
+    if truncated:
+        findings.append(_dependency_incomplete(
+            f"The repository lists more than {MAX_OSV_PACKAGES} pinned packages; only the first {MAX_OSV_PACKAGES} were checked."))
     queries = [{"package": {"ecosystem": e, "name": n}, "version": v} for e, n, v in packages]
     try:
-        context = nullcontext(client) if client is not None else httpx.Client(timeout=20)
+        context = nullcontext(client) if client is not None else httpx.Client(timeout=20, trust_env=False)
         with context as http:
-            reply = http.post("https://api.osv.dev/v1/querybatch", json={"queries": queries})
-            reply.raise_for_status()
-            payload = reply.json()
-            results = payload["results"] if isinstance(payload, dict) else None
-            if not isinstance(results, list):
-                raise TypeError("Invalid OSV response shape")
-    except (httpx.HTTPError, KeyError, ValueError, TypeError, AttributeError):
-        return [finding("dependency_check_incomplete", "info", "Dependencies could not be checked",
-                        "The vulnerability database could not be reached, so this is not a pass.",
-                        "Retry the scan later.", "Developer", "low")]
-    findings = []
-    for (eco, name, version), result in zip(packages, results, strict=False):
-        if not isinstance(result, dict):
-            continue
-        vulns = result.get("vulns", [])
-        if not isinstance(vulns, list):
-            continue
-        ids = [v["id"] for v in vulns if isinstance(v, dict) and isinstance(v.get("id"), str)]
-        if ids:
-            findings.append(finding("vulnerable_dependency", "medium", f"{name} {version} has known vulnerabilities",
-                f"The OSV database lists {len(ids)} advisory(ies) for this version, for example {', '.join(ids[:3])}. Whether the code is affected needs review.",
-                "Upgrade to a fixed version and run your tests.", "Developer", "high"))
+            for start in range(0, len(queries), OSV_BATCH):
+                batch = queries[start:start + OSV_BATCH]
+                reply = http.post("https://api.osv.dev/v1/querybatch", json={"queries": batch})
+                reply.raise_for_status()
+                payload = reply.json()
+                results = payload["results"] if isinstance(payload, dict) else None
+                if not isinstance(results, list) or len(results) != len(batch):
+                    log.warning("osv result mismatch stage=batch")
+                    findings.append(_dependency_incomplete("The vulnerability database returned an incomplete result set."))
+                    break
+                for (eco, name, version), result in zip(packages[start:start + OSV_BATCH], results, strict=True):
+                    if not isinstance(result, dict):
+                        continue
+                    vulns = result.get("vulns", [])
+                    if not isinstance(vulns, list):
+                        continue
+                    ids = [v["id"] for v in vulns if isinstance(v, dict) and isinstance(v.get("id"), str)]
+                    if ids:
+                        findings.append(finding("vulnerable_dependency", "medium", f"{name} {version} has known vulnerabilities",
+                            f"The OSV database lists {len(ids)} advisory(ies) for this version, for example {', '.join(ids[:3])}. Whether the code is affected needs review.",
+                            "Upgrade to a fixed version and run your tests.", "Developer", "high"))
+    except (httpx.HTTPError, KeyError, ValueError, TypeError, AttributeError) as exc:
+        log.warning("osv lookup failed error_type=%s", type(exc).__name__)
+        findings.append(_dependency_incomplete("The vulnerability database could not be reached."))
     findings.sort(key=lambda f: f["title"])
-    if len(findings) > 15:
-        extra = len(findings) - 15
-        findings = [*findings[:15], finding("vulnerable_dependency_more", "info", f"{extra} more vulnerable packages",
+    vulnerable = [f for f in findings if f["check_id"] == "vulnerable_dependency"]
+    others = [f for f in findings if f["check_id"] != "vulnerable_dependency"]
+    if len(vulnerable) > 15:
+        extra = len(vulnerable) - 15
+        vulnerable = [*vulnerable[:15], finding("vulnerable_dependency_more", "info", f"{extra} more vulnerable packages",
                     "Only the first 15 are listed.", "Run a dependency audit locally for the full list.", "Developer", "high")]
-    return findings
-
+    return others + vulnerable
 
 def scan_repository(url: str) -> tuple[str, list[dict]]:
     owner, repo = parse_repo(url)
@@ -209,7 +297,8 @@ def scan_repository(url: str) -> tuple[str, list[dict]]:
         root = Path(folder, "repo")
         findings = scan_files(root) + dependency_findings(root)
     findings.append(finding("code_scan_scope", "info", "What this code scan covers",
-        "Pattern checks for secrets, risky code and known vulnerable packages. It does not prove the logic is correct; "
+        "Pattern checks for secrets, risky code and known vulnerable packages (npm package-lock, pinned "
+        "requirements.txt and Pipfile.lock via OSV). It does not prove the logic is correct; "
         "access-control and business-logic flaws need a manual review.", "Ask for a manual code review before launch.",
         "Developer", "high"))
     return f"github.com/{owner}/{repo}", findings

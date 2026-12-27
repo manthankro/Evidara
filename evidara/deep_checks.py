@@ -73,13 +73,19 @@ def _f(check_id, severity, title, explanation, fix, confidence="high"):
     return checks.finding(check_id, severity, title, explanation, fix, "Website developer", confidence)
 
 
-def deep_findings(host: str, page_url: str, body: str, timeout: float, user_agent: str) -> list[dict]:
+def deep_findings(host: str, page_url: str, body: str, timeout: float, user_agent: str,
+                  deadline_end: float | None = None) -> list[dict]:
     findings = [checks.finding("ownership_verified", "info", "Domain ownership was verified",
         "The ownership proof was found, so deeper read-only checks were run.",
         "Remove the proof record or file once you no longer need deep scans.", "Website owner", "high")]
 
     def fetch(path, headers=None):
+        if deadline_end is not None and monotonic() > deadline_end:
+            return None
         return get_small(urljoin(page_url, path), host, timeout, user_agent, headers)
+
+    def exhausted() -> bool:
+        return deadline_end is not None and monotonic() > deadline_end
 
     env = fetch("/.env")
     if env and env[0] == 200 and re.search(r"(?m)^[A-Z][A-Z0-9_]{2,}\s*=", env[2]):
@@ -95,6 +101,8 @@ def deep_findings(host: str, page_url: str, body: str, timeout: float, user_agen
     parser.feed(body)
     maps = 0
     for src in parser.scripts[:checks.MAX_SCRIPTS]:
+        if exhausted():
+            break
         script = urlparse(urljoin(page_url, src))
         if script.hostname != host or not script.path.endswith(".js"):
             continue
@@ -112,6 +120,12 @@ def deep_findings(host: str, page_url: str, body: str, timeout: float, user_agen
         findings.append(_f("cors_reflects_origin", "high", "Any website can make logged-in requests here",
             "The server accepted an unrelated origin and allowed credentials, so other sites may read private responses.",
             "Allow only a fixed list of trusted origins instead of reflecting the request origin.", "medium"))
+    if exhausted():
+        findings.append(checks.finding("deep_check_incomplete", "info", "Deep checks could not complete",
+            "The scan time budget was exhausted before the browser checks could run. "
+            "This does not establish that they would pass.",
+            "Retry the deep scan later.", "Website developer", "low"))
+        return findings
     from .browser_scan import browser_findings
-    findings.extend(browser_findings(page_url, timeout))
+    findings.extend(browser_findings(page_url, timeout, deadline_end))
     return findings

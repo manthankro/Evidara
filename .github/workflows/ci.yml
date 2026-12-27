@@ -12,15 +12,20 @@ permissions:
 jobs:
   quality:
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.11", "3.12", "3.13"]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.12"
+          python-version: ${{ matrix.python-version }}
           cache: pip
       - run: python -m pip install --upgrade "pip>=26.2,<27"
       - run: python -m pip install -e ".[dev]"
       - run: ruff check .
+      - run: python -m pip check
       - run: pytest -q
       - name: Verify installed distribution serves the UI
         run: |
@@ -39,3 +44,22 @@ jobs:
               assert client.get('/static/favicon.svg').status_code == 200
               assert client.get('/static/fonts/inter-400.woff2').status_code == 200
           PY
+
+  docker:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build image (code-scan runtime must include git)
+        run: docker build -t evidara-ci .
+      - name: Smoke-test image runtime dependencies
+        run: |
+          docker run --rm --entrypoint sh evidara-ci -c 'git --version && python -c "import evidara.main"'
+      - name: Smoke-test health endpoint
+        run: |
+          docker run -d --name evidara-smoke -p 8000:8000 evidara-ci
+          for i in $(seq 1 30); do
+            if curl -fs http://127.0.0.1:8000/api/health >/dev/null; then exit 0; fi
+            sleep 1
+          done
+          docker logs evidara-smoke
+          exit 1

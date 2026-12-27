@@ -9,7 +9,7 @@ SECRET = "x" * 20
 @pytest.fixture(autouse=True)
 def no_browser(monkeypatch):
     """Keep these unit tests independent of whether Playwright is installed."""
-    monkeypatch.setattr("evidara.browser_scan.browser_findings", lambda url, timeout: [])
+    monkeypatch.setattr("evidara.browser_scan.browser_findings", lambda url, timeout, *a, **k: [])
 
 
 def test_token_is_stable_and_domain_specific():

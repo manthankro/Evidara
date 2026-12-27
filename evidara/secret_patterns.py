@@ -9,8 +9,12 @@ PATTERNS = {
     "AI provider secret key": r"\bsk-(?:(?:proj|svcacct|ant-api\d\d)-[A-Za-z0-9_-]{32,}|[A-Za-z0-9]{40,})",
     "AWS access key ID": r"\bAKIA[0-9A-Z]{16}\b",
     "GitHub token": r"\b(?:ghp_[A-Za-z0-9]{36}|github_pat_[A-Za-z0-9_]{60,})",
-    "private key": r"-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----\s*(?:\\n)?[A-Za-z0-9+/]{20,}",
+    "private key": r"-----BEGIN (?:RSA |EC |DSA |OPENSSH |ENCRYPTED |PGP )?PRIVATE KEY-----\s*(?:\\n)?[A-Za-z0-9+/]{20,}",
     "Supabase secret key": r"\bsb_secret_[A-Za-z0-9_-]{20,}",
+    "Google API key": r"\bAIza[0-9A-Za-z_-]{35}\b",
+    "Slack token": r"\bxox[baprs]-[A-Za-z0-9-]{10,}\b",
+    "npm access token": r"\bnpm_[A-Za-z0-9]{36}\b",
+    "PyPI token": r"\bpypi-AgEI[A-Za-z0-9_-]{20,}",
 }
 _JWT = re.compile(r"\beyJ[A-Za-z0-9_-]+\.(eyJ[A-Za-z0-9_-]+)\.[A-Za-z0-9_-]+")
 

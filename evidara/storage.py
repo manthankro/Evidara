@@ -17,8 +17,11 @@ def _path() -> Path:
 
 
 def connect() -> sqlite3.Connection:
-    db = sqlite3.connect(_path())
+    db = sqlite3.connect(_path(), timeout=10)
     db.row_factory = sqlite3.Row
+    db.execute("PRAGMA journal_mode = WAL")
+    db.execute("PRAGMA busy_timeout = 10000")
+    db.execute("PRAGMA synchronous = NORMAL")
     db.execute("PRAGMA foreign_keys = ON")
     return db
 
@@ -53,6 +56,19 @@ def report_expiry(report: dict) -> dict:
     return report
 
 
+SCHEMA_VERSION = 1
+
+
+def _migrate(db: sqlite3.Connection) -> None:
+    """Apply schema migrations. Version 1 is the original two-table schema;
+    databases created before versioning report 0 and are adopted as v1."""
+    version = db.execute("PRAGMA user_version").fetchone()[0]
+    if version > SCHEMA_VERSION:
+        raise RuntimeError("Report database schema is newer than this application supports.")
+    if version == 0:
+        db.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
+
+
 def initialize() -> None:
     with connection() as db:
         db.executescript("""
@@ -69,12 +85,14 @@ def initialize() -> None:
         );
         CREATE INDEX IF NOT EXISTS findings_scan_id ON findings(scan_id);
         """)
+        _migrate(db)
 
 
 def save_report(report: dict) -> None:
-    purge_expired()
+    # Expiry enforcement happens on read (cutoff filter) and in the scheduled
+    # purge; a write here must not contend with concurrent readers.
     with connection() as db:
-        db.execute("INSERT INTO scans VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)", (
+        db.execute("INSERT INTO scans(id,url,domain,created_at,consented_at,disclosure_version,score,grade,elapsed_ms) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)", (
             report["id"], report["url"], report["domain"], report["created_at"],
             report["consented_at"], report["disclosure_version"], report["score"],
             report["grade"], report["elapsed_ms"]))
@@ -88,12 +106,14 @@ def get_report(scan_id: str) -> dict | None:
         scan_id = str(UUID(scan_id))
     except ValueError:
         return None
-    purge_expired()
+    # Enforce expiry logically on read so reads never take a write lock;
+    # the hourly scheduled purge performs the actual deletion.
+    cutoff = (datetime.now(UTC) - timedelta(days=90)).isoformat()
     with connection() as db:
-        row = db.execute("SELECT * FROM scans WHERE id=?", (scan_id,)).fetchone()
+        row = db.execute("SELECT * FROM scans WHERE id=? AND created_at > ?", (scan_id, cutoff)).fetchone()
         if row is None:
             return None
         report = dict(row)
         report["findings"] = [dict(item) for item in db.execute(
-            "SELECT check_id,severity,title,explanation,fix,owner,confidence FROM findings WHERE scan_id=? ORDER BY CASE severity WHEN 'critical' THEN 0 WHEN 'high' THEN 1 WHEN 'medium' THEN 2 WHEN 'low' THEN 3 ELSE 4 END", (scan_id,))]
+            "SELECT check_id,severity,title,explanation,fix,owner,confidence FROM findings WHERE scan_id=? ORDER BY CASE severity WHEN 'critical' THEN 0 WHEN 'high' THEN 1 WHEN 'medium' THEN 2 WHEN 'low' THEN 3 ELSE 4 END, id", (scan_id,))]
         return report_expiry(report)

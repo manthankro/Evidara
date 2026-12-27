@@ -129,7 +129,7 @@ def test_header_and_cookie_values_are_checked(monkeypatch, headers, expected):
     def unavailable(*args):
         raise OSError('fixture')
     monkeypatch.setattr('evidara.checks._connect_public', unavailable)
-    monkeypatch.setattr(httpx.Client, 'head', lambda *a, **k: httpx.Response(404))
+    monkeypatch.setattr('evidara.checks._security_txt_missing', lambda *a, **k: False)
     findings = run_checks('https://example.com/', 1, 'test')
     assert expected in [f['check_id'] for f in findings]
     assert next(f for f in findings if f['check_id'] == 'tls')['severity'] == 'info'

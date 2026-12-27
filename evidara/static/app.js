@@ -3,8 +3,10 @@ const reportSection = $("#report-section");
 const reportError = $("#report-error");
 const findingsRoot = $("#findings");
 const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-const INCOMPLETE = ["dns_lookup_incomplete", "http_reachable", "redirect_limit", "http_status", "tls", "secret_check_incomplete", "browser_check_unavailable", "dependency_check_incomplete"];
+// Partial/provisional state is computed server-side (analyst coverage) and
+// delivered as report.partial — a single source of truth, no duplicated list.
 let reportLoadVersion = 0;
+let bookingVersion = 0;
 let unlockCode = null;
 let toastTimer = null;
 
@@ -94,11 +96,12 @@ function renderAnalysis(analysis) {
 }
 
 async function showBooking(domain, report) {
+  const version = ++bookingVersion;
   const link = $("#book-link");
   link.hidden = true;
   try {
     const { booking_email: email } = await (await fetch("/api/config")).json();
-    if (!email) return;
+    if (version !== bookingVersion || !email) return;
     // The report ID is sent only for locked reports, so the operator can issue the unlock code.
     const body = report.locked ? `Report ID: ${report.id}` : "";
     link.href = `mailto:${email}?subject=${encodeURIComponent(`Audit request: ${domain}`)}&body=${encodeURIComponent(body)}`;
@@ -111,7 +114,7 @@ function renderReport(report) {
   document.title = `${report.domain} report — Evidara`;
   $("#report-title").textContent = report.domain;
   $("#report-meta").textContent = `Scanned ${new Date(report.created_at).toLocaleString()} · Link expires ${new Date(report.expires_at).toLocaleDateString()}`;
-  const incomplete = report.findings.some((item) => INCOMPLETE.includes(item.check_id));
+  const incomplete = report.partial ?? report.analysis?.coverage?.partial ?? false;
   $("#score").textContent = report.score;
   $("#grade-label").textContent = `${incomplete ? "Provisional grade" : "Grade"} ${report.grade}`;
   const ring = $("#score-ring");
@@ -120,9 +123,9 @@ function renderReport(report) {
   const count = report.findings.length;
   $("#finding-count").textContent = count === 0 ? "No findings" : `${count} finding${count === 1 ? "" : "s"}`;
 
-  const q = unlockCode ? `?unlock=${encodeURIComponent(unlockCode)}` : "";
-  $("#export-link").href = `/api/scans/${report.id}/export.json${q}`;
-  $("#pdf-link").href = `/api/scans/${report.id}/export.pdf${q}`;
+  // Downloads rely on the HttpOnly unlock cookie (no secret in the URL).
+  $("#export-link").href = `/api/scans/${report.id}/export.json`;
+  $("#pdf-link").href = `/api/scans/${report.id}/export.pdf`;
   $("#export-link").hidden = Boolean(report.locked);
   $("#pdf-link").hidden = Boolean(report.locked);
 
@@ -131,10 +134,25 @@ function renderReport(report) {
   if (report.locked) {
     $("#unlock-text").textContent = `You can see the top ${report.free_issue_count} issues in full. ${report.locked_count} more finding${report.locked_count === 1 ? " is" : "s are"} locked. Book the full audit, then enter the code we send you.`;
     say($("#unlock-error"), report.unlock_invalid ? "That code did not match this report." : "", true);
-    $("#unlock-form").onsubmit = (event) => {
+    $("#unlock-form").onsubmit = async (event) => {
       event.preventDefault();
       const code = $("#unlock-code").value.trim();
-      if (code) location.hash = `report=${report.id}&unlock=${encodeURIComponent(code)}`;
+      if (!code) return;
+      try {
+        const response = await fetch(`/api/scans/${encodeURIComponent(report.id)}/unlock`, {
+          method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ code }),
+        });
+        if (response.ok) {
+          unlockCode = null;
+          location.hash = `report=${report.id}`;
+        } else {
+          say($("#unlock-error"), response.status === 429
+            ? "Too many wrong attempts. Please try again later."
+            : "That code did not match this report.", true);
+        }
+      } catch {
+        say($("#unlock-error"), "We could not reach Evidara. Check your connection and try again.", true);
+      }
     };
   }
 
@@ -161,7 +179,7 @@ function renderReport(report) {
   reportSection.hidden = false;
   showBooking(report.domain, report);
   renderAnalysis(report.analysis);
-  history.replaceState(null, "", `/#report=${report.id}${unlockCode ? `&unlock=${encodeURIComponent(unlockCode)}` : ""}`);
+  history.replaceState(null, "", `/#report=${report.id}`);
   reportSection.scrollIntoView({ behavior: reduceMotion ? "auto" : "smooth", block: "start" });
   $("#report-title").focus({ preventScroll: true });
 }
@@ -174,7 +192,7 @@ function showReportError(text) {
 
 /* ---------- scanning ---------- */
 async function runScan({ endpoint, body, button, idle, note }) {
-  reportLoadVersion += 1;
+  const version = ++reportLoadVersion;
   button.disabled = true;
   button.setAttribute("aria-busy", "true");
   button.replaceChildren(el("span", "spinner"), document.createTextNode(" Checking…"));
@@ -182,12 +200,15 @@ async function runScan({ endpoint, body, button, idle, note }) {
     const response = await fetch(endpoint, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
     let payload = {};
     try { payload = await response.json(); } catch { /* Use the generic message below. */ }
+    if (version !== reportLoadVersion) return; // superseded by a newer navigation/scan
     if (!response.ok) throw new Error(typeof payload.detail === "string" ? payload.detail : "The scan could not be completed. Check the address and try again.");
     say(note, "Your report is ready.");
     unlockCode = null;
     renderReport(payload);
   } catch (error) {
-    say(note, error instanceof TypeError ? "We could not reach Evidara. Check your connection and try again." : error.message, true);
+    if (version === reportLoadVersion) {
+      say(note, error instanceof TypeError ? "We could not reach Evidara. Check your connection and try again." : error.message, true);
+    }
   } finally {
     button.disabled = false;
     button.removeAttribute("aria-busy");
@@ -259,10 +280,34 @@ async function loadReportFromHash() {
       return;
     }
     const report = await response.json();
-    if (version === reportLoadVersion) renderReport(report);
+    if (version !== reportLoadVersion) return;
+    // Legacy links may carry ?unlock= in the hash. Exchange it once for the
+    // HttpOnly cookie, then renderReport strips it from the visible URL.
+    if (unlockCode && report.locked === false) {
+      const legacyCode = unlockCode;
+      unlockCode = null;
+      try {
+        await fetch(`/api/scans/${encodeURIComponent(report.id)}/unlock`, {
+          method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ code: legacyCode }),
+        });
+      } catch { /* Downloads fall back to the locked view; the report itself is already shown. */ }
+      if (version !== reportLoadVersion) return;
+    }
+    renderReport(report);
   } catch {
     if (version === reportLoadVersion) showReportError("We could not reach Evidara. Check your connection and try again.");
   }
 }
+/* Hide the API-docs footer link when docs are disabled on this deployment. */
+async function loadConfigHints() {
+  try {
+    const data = await (await fetch("/api/config")).json();
+    if (data.docs_enabled === false) {
+      const link = $("#docs-link");
+      if (link) link.hidden = true;
+    }
+  } catch { /* Keep the default link; the API itself decides access. */ }
+}
+loadConfigHints();
 window.addEventListener("hashchange", loadReportFromHash);
 loadReportFromHash();

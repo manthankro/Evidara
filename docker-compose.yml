@@ -1,12 +1,33 @@
 services:
   evidara:
-    build: .
+    build:
+      context: .
+      # Set INSTALL_BROWSER=1 (and deep-check secrets) only on a host with
+      # egress isolation; the default image keeps browser checks unavailable.
+      args:
+        INSTALL_BROWSER: "${INSTALL_BROWSER:-0}"
     ports:
       - "8000:8000"
     environment:
       EVIDARA_DATA_DIR: /app/data
+      EVIDARA_ENABLE_DOCS: "${EVIDARA_ENABLE_DOCS:-0}"
+      # EVIDARA_TRUSTED_PROXIES: comma-separated proxy IPs/CIDRs in front of
+      # this service. Leave unset unless a trusted reverse proxy overwrites
+      # X-Forwarded-For; per-client rate limits key on the immediate peer.
+      EVIDARA_TRUSTED_PROXIES: "${EVIDARA_TRUSTED_PROXIES:-}"
     volumes:
       - evidara-data:/app/data
+    read_only: true
+    tmpfs:
+      - /tmp:size=512m,mode=1777
+    cap_drop:
+      - ALL
+    pids_limit: 256
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health', timeout=4)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
     restart: unless-stopped
 
 volumes:

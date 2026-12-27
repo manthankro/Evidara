@@ -15,7 +15,8 @@ EFFORT = {
     "request_loop": "Needs a developer (review the code)", "anonymous_sensitive_data": "Needs a developer (review the code)",
 }
 INCOMPLETE = {"dns_lookup_incomplete", "http_reachable", "redirect_limit", "http_status", "tls",
-              "secret_check_incomplete", "browser_check_unavailable", "dependency_check_incomplete"}
+              "secret_check_incomplete", "browser_check_unavailable", "dependency_check_incomplete",
+              "deep_check_incomplete"}
 LIMITS = [
     "This is a point-in-time check of selected signals, not a full penetration test.",
     "Access-control and business-logic flaws (for example one user reading another's data) need manual testing.",
@@ -48,7 +49,8 @@ def analyze(findings: list[dict], score: int, grade: str) -> dict:
     level = next((name for name in ("critical", "high", "medium") if counts[name]), "low")
     urgent = counts["critical"] + counts["high"]
 
-    notes = [f["title"] for f in findings if f["check_id"] in INCOMPLETE]
+    # Deduplicate coverage notes (e.g. repeated DNS failures) preserving order.
+    notes = list(dict.fromkeys(f["title"] for f in findings if f["check_id"] in INCOMPLETE))
     failed = bool(notes)
     if not any(f["check_id"] == "ownership_verified" for f in findings) and not any(
             f["check_id"] == "code_scan_scope" for f in findings):
@@ -89,4 +91,4 @@ def analyze(findings: list[dict], score: int, grade: str) -> dict:
     return {"risk_level": level, "headline_en": headline_en, "headline_hi": headline_hi,
             "summary_en": en, "summary_hi": hi, "fix_first": fix_first,
             "by_owner": dict(sorted(owners.items(), key=lambda item: -item[1])),
-            "coverage": {"complete": complete, "notes": notes}, "limits": LIMITS}
+            "coverage": {"complete": complete, "partial": failed, "notes": notes}, "limits": LIMITS}
