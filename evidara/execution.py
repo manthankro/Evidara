@@ -142,6 +142,17 @@ def run_code_scan(repo_url: str) -> tuple[str, list[dict]]:
     return domain, findings
 
 
+def _redacted_findings(findings: list) -> list[dict]:
+    """Rebuild findings with only the public contract fields.
+
+    Enforces the child->parent boundary allowlist: even if a check ever
+    attached extra data to a finding, only these fields cross processes.
+    Matched secret values are never present (labels only, by design).
+    """
+    fields = ("check_id", "severity", "title", "explanation", "fix", "owner", "confidence")
+    return [{key: item.get(key, "") for key in fields} for item in findings if isinstance(item, dict)]
+
+
 def main() -> int:
     payload: dict = {}
     try:
@@ -152,7 +163,7 @@ def main() -> int:
             from .code_scan import scan_repository
 
             domain, findings = scan_repository(payload["repo_url"])
-            output = json.dumps({"domain": domain, "findings": findings})
+            output = json.dumps({"domain": domain, "findings": _redacted_findings(findings)})
             if len(output.encode()) > MAX_OUTPUT_BYTES:
                 raise RuntimeError("Output budget exceeded")
             print(output)
@@ -163,13 +174,10 @@ def main() -> int:
             url, payload["timeout"], payload["user_agent"], payload.get("deep_token"),
             budget if isinstance(budget, (int, float)) and math.isfinite(budget) else None,
         )
-        output = json.dumps({"findings": findings})
+        output = json.dumps({"findings": _redacted_findings(findings)})
         if len(output.encode()) > MAX_OUTPUT_BYTES:
             raise RuntimeError("Output budget exceeded")
-        # Findings carry secret-format labels only; matched secret values are
-        # never returned (see secret_patterns). Stdout here is the parent pipe.
-        # codeql[py/clear-text-logging-sensitive-data]
-        print(output)
+        print(output)  # stdout is the parent pipe, not a log
         return 0
     except PermissionError:
         print(json.dumps({"verification_failed": True}))
