@@ -142,7 +142,7 @@ def run_code_scan(repo_url: str) -> tuple[str, list[dict]]:
     return domain, findings
 
 
-def _redacted_findings(findings: list) -> list[dict]:
+def _redact_findings(findings: list) -> list[dict]:
     """Rebuild findings with only the public contract fields.
 
     Enforces the child->parent boundary allowlist: even if a check ever
@@ -153,11 +153,11 @@ def _redacted_findings(findings: list) -> list[dict]:
     return [{key: item.get(key, "") for key in fields} for item in findings if isinstance(item, dict)]
 
 
-def _redacted_output(payload: dict) -> str:
+def _redact_output(payload: dict) -> str:
     """Serialize a child result after applying the findings allowlist."""
     redacted = dict(payload)
     if isinstance(payload.get("findings"), list):
-        redacted["findings"] = _redacted_findings(payload["findings"])
+        redacted["findings"] = _redact_findings(payload["findings"])
     return json.dumps(redacted)
 
 
@@ -171,7 +171,7 @@ def main() -> int:
             from .code_scan import scan_repository
 
             domain, findings = scan_repository(payload["repo_url"])
-            output = _redacted_output({"domain": domain, "findings": findings})
+            output = _redact_output({"domain": domain, "findings": findings})
             if len(output.encode()) > MAX_OUTPUT_BYTES:
                 raise RuntimeError("Output budget exceeded")
             print(output)
@@ -182,11 +182,10 @@ def main() -> int:
             url, payload["timeout"], payload["user_agent"], payload.get("deep_token"),
             budget if isinstance(budget, (int, float)) and math.isfinite(budget) else None,
         )
-        output = _redacted_output({"findings": findings})
+        output = _redact_output({"findings": findings})
         if len(output.encode()) > MAX_OUTPUT_BYTES:
             raise RuntimeError("Output budget exceeded")
-        # codeql[py/clear-text-logging-sensitive-data]
-        print(output)  # stdout is the parent pipe, not a log
+        print(output)  # codeql[py/clear-text-logging-sensitive-data] stdout is the parent pipe, not a log
         return 0
     except PermissionError:
         print(json.dumps({"verification_failed": True}))
