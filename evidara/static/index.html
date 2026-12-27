@@ -14,17 +14,18 @@
   <a class="skip" href="#main">Skip to content</a>
   <header class="topbar">
     <a class="brand" href="/" aria-label="Evidara home"><img class="brand-logo" src="/static/logo-primary.svg" alt="Evidara" width="118" height="39"></a>
-    <nav aria-label="Main"><a href="#how">How it works</a><a href="#checks">What we check</a><a class="nav-cta" href="#scan">Free scan</a></nav>
+    <div class="lang-picker"><label class="sr-only" for="lang-select">Language</label><select id="lang-select" aria-label="Language"><option value="en">EN</option><option value="hi">हिंदी</option><option value="mr">मराठी</option></select></div>
+    <nav aria-label="Main"><a href="#how" data-i18n="nav_how">How it works</a><a href="#checks" data-i18n="nav_checks">What we check</a><a class="nav-cta" href="#scan" data-i18n="nav_scan">Free scan</a></nav>
   </header>
   <main id="main">
     <section class="hero">
       <div class="hero-copy">
-        <p class="eyebrow"><span class="pulse"></span>Verified security checks</p>
-        <h1>Know where your website stands.</h1>
-        <p class="lede">Evidence-backed checks of your public website, code and email settings. Every finding shows what we saw, how sure we are and how to fix it.</p>
-        <ul class="trust-row"><li>Owner permission required</li><li>Read-only checks</li><li>Evidence for every finding</li></ul>
+        <p class="eyebrow"><span class="pulse"></span><span data-i18n="eyebrow_verified">Verified security checks</span></p>
+        <h1 data-i18n="hero_title">Know where your website stands.</h1>
+        <p class="lede" data-i18n="hero_lede">Evidence-backed checks of your public website, code and email settings. Every finding shows what we saw, how sure we are and how to fix it.</p>
+        <ul class="trust-row"><li data-i18n="trust_owner">Owner permission required</li><li data-i18n="trust_readonly">Read-only checks</li><li data-i18n="trust_evidence">Evidence for every finding</li></ul>
         <figure class="example" aria-label="Example finding">
-          <figcaption>Example finding</figcaption>
+          <figcaption data-i18n="example_caption">Example finding</figcaption>
           <div class="chips"><span class="chip critical">Critical</span><span class="chip proof">High confidence</span></div>
           <h3>A .env file is publicly downloadable</h3>
           <p>The file looks like environment settings, which often hold passwords and API keys. Its contents were not stored.</p>
@@ -34,47 +35,48 @@
 
       <div id="scan" class="scan-card">
         <div class="tabs" role="tablist" aria-label="What would you like to check?">
-          <button type="button" role="tab" id="tab-site" class="tab" aria-selected="true" aria-controls="scan-form">Website</button>
-          <button type="button" role="tab" id="tab-code" class="tab" aria-selected="false" aria-controls="code-form" tabindex="-1">Code on GitHub</button>
+          <button type="button" role="tab" id="tab-site" class="tab" aria-selected="true" aria-controls="scan-form" data-i18n="tab_website">Website</button>
+          <button type="button" role="tab" id="tab-code" class="tab" aria-selected="false" aria-controls="code-form" tabindex="-1" data-i18n="tab_code">Code on GitHub</button>
         </div>
 
         <form id="scan-form" role="tabpanel" aria-labelledby="tab-site" novalidate>
-          <h2>Check a website</h2>
-          <label for="site-url">Website address</label>
+          <h2 data-i18n="scan_h2">Check a website</h2>
+          <label for="site-url" data-i18n="site_label">Website address</label>
           <div class="field"><input id="site-url" name="url" type="text" inputmode="url" placeholder="yourbusiness.in" required maxlength="2048" autocomplete="url" autocapitalize="off" spellcheck="false"></div>
-          <label class="consent"><input type="checkbox" id="consent" required><span>I own this website or have explicit permission to check it. I understand this is a limited, public, read-only snapshot.</span></label>
-          <details class="deep"><summary>Deep checks for owners</summary>
-            <p>Prove you control the domain to also check for exposed .env and .git files, source maps, unsafe CORS and what a real browser sees.</p>
-            <button id="proof-button" type="button" class="btn small">Get proof steps</button>
+          <label class="consent"><input type="checkbox" id="consent" required><span data-i18n="consent_site">I own this website or have explicit permission to check it. I understand this is a limited, public, read-only snapshot.</span></label>
+          <details class="deep"><summary data-i18n="deep_summary">Deep checks for owners</summary>
+            <p data-i18n="deep_text">Prove you control the domain to also check for exposed .env and .git files, source maps, unsafe CORS and what a real browser sees.</p>
+            <button id="proof-button" type="button" class="btn small" data-i18n="proof_button">Get proof steps</button>
             <div id="proof-steps" class="proof" aria-live="polite"></div>
-            <label class="consent"><input type="checkbox" id="deep"><span>I added the proof. Run deep checks.</span></label>
+            <label class="consent"><input type="checkbox" id="deep"><span data-i18n="deep_consent">I added the proof. Run deep checks.</span></label>
           </details>
-          <button id="submit-button" class="btn primary wide" type="submit">Run my free scan <span aria-hidden="true">→</span></button>
+          <button id="submit-button" class="btn primary wide" type="submit"><span data-i18n="scan_submit">Run my free scan</span> <span aria-hidden="true">→</span></button>
           <p id="form-message" class="form-message" role="status" aria-live="polite"></p>
-          <p class="fine">Checks public settings, page code and a few same-site scripts. No login attempts, exploit tests or private pages.</p>
+          <p class="fine" data-i18n="site_fine">Checks public settings, page code and a few same-site scripts. No login attempts, exploit tests or private pages.</p>
         </form>
 
         <form id="code-form" role="tabpanel" aria-labelledby="tab-code" hidden novalidate>
-          <h2>Scan your code</h2>
-          <label for="repo-url">Public GitHub repository</label>
+          <h2 data-i18n="code_h2">Scan your code</h2>
+          <label for="repo-url" data-i18n="repo_label">Public GitHub repository</label>
           <div class="field"><input id="repo-url" type="text" inputmode="url" placeholder="github.com/you/your-app" required maxlength="300" autocapitalize="off" spellcheck="false"></div>
-          <label class="consent"><input type="checkbox" id="code-consent" required><span>I own this code or have permission to scan it.</span></label>
-          <button id="code-button" class="btn primary wide" type="submit">Scan my code <span aria-hidden="true">→</span></button>
+          <label class="consent"><input type="checkbox" id="code-consent" required><span data-i18n="consent_code">I own this code or have permission to scan it.</span></label>
+          <button id="code-button" class="btn primary wide" type="submit"><span data-i18n="code_submit">Scan my code</span> <span aria-hidden="true">→</span></button>
           <p id="code-message" class="form-message" role="status" aria-live="polite"></p>
-          <p class="fine">Looks for secrets, risky code patterns and known vulnerable packages. The code is downloaded temporarily and not kept.</p>
+          <p class="fine" data-i18n="code_fine">Looks for secrets, risky code patterns and known vulnerable packages. The code is downloaded temporarily and not kept.</p>
         </form>
       </div>
     </section>
 
     <section id="report-section" class="report" aria-labelledby="report-title" hidden>
       <div class="report-head">
-        <div><p class="eyebrow">Your security snapshot</p><h2 id="report-title" tabindex="-1">Scan report</h2><p id="report-meta" class="muted"></p></div>
+        <div><p class="eyebrow" data-i18n="report_eyebrow">Your security snapshot</p><h2 id="report-title" tabindex="-1">Scan report</h2><p id="report-meta" class="muted"></p></div>
         <div class="report-actions">
           <a id="book-link" class="btn primary" href="#" hidden>Book a full audit and fix</a>
-          <a id="pdf-link" class="btn" href="#">Download PDF</a>
-          <a id="export-link" class="btn" href="#">Download JSON</a>
-          <button id="print-report" class="btn" type="button">Print</button>
-          <button id="copy-link" class="btn" type="button">Copy link</button>
+          <a id="pdf-link" class="btn" href="#" data-i18n="btn_pdf">Download PDF</a>
+          <a id="export-link" class="btn" href="#" data-i18n="btn_json">Download JSON</a>
+          <button id="print-report" class="btn" type="button" data-i18n="btn_print">Print</button>
+          <button id="copy-link" class="btn" type="button" data-i18n="btn_copy">Copy link</button>
+          <button id="delete-report" class="btn danger" type="button" data-i18n="btn_delete">Delete report</button>
         </div>
       </div>
 
@@ -87,7 +89,7 @@
         <div id="analyst" class="card">
           <div class="card-head">
             <div><span id="risk-badge" class="risk"></span><h3 id="analyst-headline"></h3></div>
-            <div><label class="sr-only" for="analyst-lang">Summary language</label><select id="analyst-lang"><option value="en">English</option><option value="hi">हिन्दी</option></select></div>
+            <div><label class="sr-only" for="analyst-lang">Summary language</label><select id="analyst-lang"><option value="en">English</option><option value="hi">हिन्दी</option><option value="mr">मराठी</option></select></div>
           </div>
           <div id="analyst-summary" class="summary"></div>
           <h4>Fix these first</h4>
@@ -97,7 +99,7 @@
       </div>
 
       <div id="unlock-box" class="unlock" hidden>
-        <div><h3>Unlock the full report</h3><p id="unlock-text"></p></div>
+        <div><h3 data-i18n="unlock_title">Unlock the full report</h3><p id="unlock-text"></p></div>
         <form id="unlock-form" novalidate>
           <label class="sr-only" for="unlock-code">Unlock code</label>
           <input id="unlock-code" type="text" autocomplete="off" maxlength="20" placeholder="XXXX-XXXX-XXXX" spellcheck="false">
@@ -108,7 +110,7 @@
 
       <div class="card findings-card">
         <div class="card-head">
-          <h3>All findings</h3>
+          <h3 data-i18n="findings_title">All findings</h3>
           <div class="toolbar"><span id="finding-count" class="pill" role="status" aria-live="polite"></span>
             <label class="sr-only" for="severity-filter">Show findings</label>
             <select id="severity-filter"><option value="all">All severities</option><option value="high">Critical and high</option><option value="medium">Medium</option><option value="low">Low</option><option value="info">Informational</option></select></div>
@@ -124,25 +126,25 @@
     </section>
 
     <section id="how" class="band">
-      <div class="section-intro"><p class="eyebrow">How it works</p><h2>From address to evidence in three steps.</h2></div>
+      <div class="section-intro"><p class="eyebrow" data-i18n="nav_how">How it works</p><h2 data-i18n="how_title">From address to evidence in three steps.</h2></div>
       <ol class="steps">
-        <li><span class="step-no">1</span><h3>Tell us what to check</h3><p>Enter a website address or a public GitHub repository, and confirm you have permission.</p></li>
-        <li><span class="step-no">2</span><h3>We look, read-only</h3><p>Evidara reads public settings, page code and email records. It never logs in, guesses passwords or changes anything.</p></li>
-        <li><span class="step-no">3</span><h3>You get a report with proof</h3><p>A score, a priority list in English and Hindi, and for each issue the evidence, our confidence and the fix.</p></li>
+        <li><span class="step-no">1</span><h3 data-i18n="step1_t">Tell us what to check</h3><p>Enter a website address or a public GitHub repository, and confirm you have permission.</p></li>
+        <li><span class="step-no">2</span><h3 data-i18n="step2_t">We look, read-only</h3><p>Evidara reads public settings, page code and email records. It never logs in, guesses passwords or changes anything.</p></li>
+        <li><span class="step-no">3</span><h3 data-i18n="step3_t">You get a report with proof</h3><p>A score, a priority list in English, Hindi and Marathi, and for each issue the evidence, our confidence and the fix.</p></li>
       </ol>
     </section>
 
     <section id="checks" class="band">
-      <div class="section-intro"><p class="eyebrow">What we check</p><h2>Useful guidance, without the jargon.</h2></div>
+      <div class="section-intro"><p class="eyebrow" data-i18n="checks_eyebrow">What we check</p><h2 data-i18n="checks_title">Useful guidance, without the jargon.</h2></div>
       <div class="feature-grid">
-        <article><h3>Web protections</h3><p>HTTPS, browser security headers, cookie settings and visible technology hints.</p></article>
-        <article><h3>Certificates and email</h3><p>TLS certificate health, plus SPF, DMARC and MX records that stop spoofed email.</p></article>
-        <article><h3>Secrets and code</h3><p>Keys exposed in public code, committed .env files, risky patterns and vulnerable packages.</p></article>
-        <article><h3>Deep checks for owners</h3><p>After you prove ownership: exposed .env and .git files, source maps, CORS and browser-observed endpoints.</p></article>
+        <article><h3 data-i18n="feat_web_t">Web protections</h3><p>HTTPS, browser security headers, cookie settings and visible technology hints.</p></article>
+        <article><h3 data-i18n="feat_cert_t">Certificates and email</h3><p>TLS certificate health, plus SPF, DMARC and MX records that stop spoofed email.</p></article>
+        <article><h3 data-i18n="feat_secrets_t">Secrets and code</h3><p>Keys exposed in public code, committed .env files, risky patterns and vulnerable packages.</p></article>
+        <article><h3 data-i18n="feat_deep_t">Deep checks for owners</h3><p>After you prove ownership: exposed .env and .git files, source maps, CORS and browser-observed endpoints.</p></article>
       </div>
     </section>
 
-    <section class="privacy"><span class="privacy-icon" aria-hidden="true">✓</span><div><h3>Your permission. Your report.</h3><p>We scan only after you confirm authorization. We store findings and consent time, not passwords or page contents. Anyone with the unique link can read a report for 90 days, then it is deleted automatically.</p></div></section>
+    <section class="privacy"><span class="privacy-icon" aria-hidden="true">✓</span><div><h3 data-i18n="privacy_t">Your permission. Your report.</h3><p data-i18n="privacy_p">We scan only after you confirm authorization. We store findings and consent time, not passwords or page contents. Anyone with the unique link can read a report for 90 days, then it is deleted automatically. You can also delete a report early with the Delete report button.</p></div></section>
   </main>
   <footer><a class="brand" href="/"><img class="brand-logo small" src="/static/logo-primary.svg" alt="Evidara" width="96" height="32"></a><span>Evidara by Pramanix Labs</span><a id="docs-link" href="/docs">API documentation</a></footer>
   <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>

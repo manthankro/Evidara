@@ -18,7 +18,7 @@ log = logging.getLogger(__name__)
 import httpx
 
 from .checks import finding
-from .secret_patterns import secret_types
+from .secret_patterns import assignment_secret_present, secret_types
 
 REPO_URL = re.compile(r"^https://github\.com/([A-Za-z0-9_.-]{1,100})/([A-Za-z0-9_.-]{1,100}?)(?:\.git)?/?$")
 SKIP_DIRS = {".git", "node_modules", "vendor", "dist", "build", ".next", "venv", ".venv", "__pycache__"}
@@ -172,7 +172,11 @@ def scan_files(root: Path) -> list[dict]:
         for label in secret_types(text):
             hits.setdefault("secret:" + label, []).append(rel)
         if suffix not in CODE_EXT and path.name != "Dockerfile":
-            continue  # config/data files: known-secret formats only, no code rules
+            # Config/data files: known-secret formats and generic hardcoded
+            # credential assignments only, no code-pattern rules.
+            if assignment_secret_present(text):
+                hits.setdefault("secret:hardcoded credential", []).append(rel)
+            continue
         for number, line in enumerate(text.splitlines(), 1):
             # Minified files are one huge line; window them instead of skipping.
             windows = [line] if len(line) <= 2000 else [line[i:i + 1000] for i in range(0, len(line), 1000)]
@@ -229,6 +233,33 @@ def _packages_with_status(root: Path) -> tuple[list[tuple[str, str, str]], bool]
                         version = str(value.get("version", "")).lstrip("=")
                         if version:
                             found.append(("PyPI", name, version))
+            elif path.name == "Gemfile.lock":
+                for line in path.read_text("utf-8", "replace").splitlines():
+                    match = re.match(r"^    ([A-Za-z0-9_.-]+) \(([0-9][^)]*)\)\s*$", line)
+                    if match:
+                        found.append(("RubyGems", match[1], match[2]))
+            elif path.name == "Cargo.lock":
+                for block in path.read_text("utf-8", "replace").split("[[package]]")[1:]:
+                    name_match = re.search(r'(?m)^name\s*=\s*"([^"]+)"', block)
+                    version_match = re.search(r'(?m)^version\s*=\s*"([^"]+)"', block)
+                    if name_match and version_match:
+                        found.append(("crates.io", name_match[1], version_match[1]))
+            elif path.name == "go.mod":
+                for line in path.read_text("utf-8", "replace").splitlines():
+                    stripped = line.strip()
+                    stripped = stripped.removeprefix("require").strip() if stripped.startswith("require ") else stripped
+                    match = re.match(r"^([A-Za-z0-9_.\-/]+)\s+(v\d+\.\d+\.\d+\S*)$", stripped)
+                    if match and match[1] not in ("module", "go", "toolchain", "exclude", "replace", "retract"):
+                        found.append(("Go", match[1], match[2]))
+            elif path.name == "pom.xml":
+                text = path.read_text("utf-8", "replace")
+                for block_match in re.finditer(r"<dependency>(.*?)</dependency>", text, re.DOTALL):
+                    block = block_match[1]
+                    group = re.search(r"<groupId>([^<]+)</groupId>", block)
+                    artifact = re.search(r"<artifactId>([^<]+)</artifactId>", block)
+                    version_match = re.search(r"<version>([^<]+)</version>", block)
+                    if group and artifact and version_match and not version_match[1].strip().startswith("${"):
+                        found.append(("Maven", f"{group[1].strip()}:{artifact[1].strip()}", version_match[1].strip()))
         except (ValueError, AttributeError):
             continue
     unique = sorted(set(found))

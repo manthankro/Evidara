@@ -55,14 +55,14 @@ Consent is a self-attestation, not verified ownership. Only assess sites you own
 | --- | --- | --- |
 | Website security | Selected headers, cookie attributes, HTTP redirects and public page hints | **Implemented**; selected response only |
 | TLS certificates | Trusted certificate verification, expiry observation, TLS 1.0/1.1 handshake probes | **Implemented**; one-off checks, no expiry monitoring |
-| Email safeguards | SPF, DMARC, MX, common DKIM selector lookups | **Partial**; basic policy analysis, not complete RFC validation |
-| DNS and domain hygiene | Public A/AAAA validation, DNSKEY observation, security.txt availability | **Partial**; no cryptographic DNSSEC validation or domain-expiry check |
+| Email safeguards | SPF, DMARC, MX, common DKIM selector lookups, CAA, MTA-STS and TLS-RPT presence | **Partial**; basic policy analysis, not complete RFC validation |
+| DNS and domain hygiene | Public A/AAAA validation, DNSKEY observation, security.txt presence and RFC 9116 contents (Contact/Expires) | **Partial**; no cryptographic DNSSEC validation or domain-expiry check |
 | Scoring | Deterministic severity deductions and A/B/C/D/F grades | **Implemented**; prioritization, not certification |
 | Reports | English explanations, confidence, fixes, suggested contact, filtering, JSON/PDF and print | **Implemented**; bearer links expire after 90 days |
 | CLI | Consent-first JSON output without database persistence | **Implemented** |
 | DPDP readiness | Educational guidance/checklist | **Planned; not implemented**; legal review required |
 | Monitoring and alerts | Scheduled checks, change detection, email/WhatsApp | **Planned; not started in code** |
-| Languages | Rule-based English and Hindi priority summary; Marathi explanations | **Partial**; Hindi summary implemented (needs native-speaker review), Marathi planned |
+| Languages | Rule-based English, Hindi and Marathi priority summary; EN/HI/MR UI chrome | **Partial**; summaries and UI chrome implemented (needs native-speaker review), finding texts remain English |
 | Commercial workflows | Billing, reseller tools, optional hardening services | **Planned; not implemented or offered by this repository** |
 
 See [project status](PROJECT_STATUS.md) for launch gates and [release plan](docs/RELEASE_PLAN.md) for the founder-plan crosswalk.
@@ -74,8 +74,8 @@ See [project status](PROJECT_STATUS.md) for launch gates and [release plan](docs
 | HTTPS and headers | Redirect chain; HSTS presence/max-age; CSP presence; X-Frame-Options or CSP frame-ancestors; X-Content-Type-Options/nosniff; Referrer-Policy and Permissions-Policy presence |
 | Cookies | Observable Set-Cookie attributes: Secure, HttpOnly, SameSite |
 | TLS | Certificate verification and expiry; whether a legacy-protocol handshake succeeds |
-| Email | SPF presence/multiplicity/+all, basic DMARC tags and enforcement mode, MX, nine common DKIM selectors |
-| DNS and page hints | DNSKEY presence, selected insecure HTML resource references, WordPress hints, server/framework disclosure, HEAD request to /.well-known/security.txt |
+| Email | SPF presence/multiplicity/+all, basic DMARC tags and enforcement mode, MX, nine common DKIM selectors, CAA presence, MTA-STS/TLS-RPT presence when MX exists |
+| DNS and page hints | DNSKEY presence, selected insecure HTML resource references, WordPress hints, server/framework disclosure, bounded GET of /.well-known/security.txt with Contact/Expires validation |
 
 A missing header is not proof of exploitation. Resolver and connection failures can produce incomplete results. A DKIM selector miss does not establish DKIM absence. Read the [methodology and false-positive limits](docs/SCANNER_METHODOLOGY.md).
 
@@ -168,6 +168,10 @@ Current stack: Python, FastAPI/Pydantic, Uvicorn, HTTPX/httpcore, dnspython, SQL
 | `GET /api/scans/{scan_id}` | Unexpired bearer report |
 | `GET /api/scans/{scan_id}/export.json` | JSON download |
 | `GET /api/scans/{scan_id}/export.pdf` | Locally generated English PDF |
+| `POST /api/scans/async` | Queue a website scan (202 + job id); poll the job endpoint |
+| `GET /api/scan-jobs/{job_id}` | Async job status and resulting report id |
+| `DELETE /api/scans/{scan_id}` | Delete a report early (unlock cookie required when the paid tier is on) |
+| `GET /metrics` | Value-free Prometheus counters for operators (trusted networks only) |
 
 [Full API contract](API.md); development OpenAPI UI is at `/docs` when running.
 
@@ -230,11 +234,11 @@ Deep checks (`.env`, `.git`, source maps, CORS) run only when the owner proves c
 
 ## Code scan and browser checks
 
-`POST /api/code-scans` clones a public GitHub repo temporarily (shallow, size-capped) and checks for committed `.env` files, likely secrets, risky code patterns (SQL built by joining text, `eval`, unsafe HTML insertion, disabled TLS checks, debug mode, wildcard CORS) and known vulnerable npm/PyPI packages through the OSV database. Findings cite file and line, never the matched value. It cannot find access-control or business-logic flaws. Ownership-verified deep scans also load the page once in a Playwright browser (read-only: no clicks, forms or logins) to list endpoints and report repeated-request loops, server errors, slow calls, console errors and sensitive-looking fields returned to an anonymous visitor. Install with `pip install -e '.[browser]' && playwright install chromium` (or build Docker with `INSTALL_BROWSER=1`); without it the report says the browser checks did not run. Browser collection pins the target host in Chromium and re-validates other hosts per request, but run the scanner on a host with egress isolation for defense in depth.
+`POST /api/code-scans` clones a public GitHub repo temporarily (shallow, size-capped) and checks for committed `.env` files, likely secrets, risky code patterns (SQL built by joining text, `eval`, unsafe HTML insertion, disabled TLS checks, debug mode, wildcard CORS) and known vulnerable npm, PyPI, RubyGems, crates.io, Go and Maven packages through the OSV database. Findings cite file and line, never the matched value. It cannot find access-control or business-logic flaws. Ownership-verified deep scans also load the page once in a Playwright browser (read-only: no clicks, forms or logins) to list endpoints and report repeated-request loops, server errors, slow calls, console errors and sensitive-looking fields returned to an anonymous visitor. Install with `pip install -e '.[browser]' && playwright install chromium` (or build Docker with `INSTALL_BROWSER=1`); without it the report says the browser checks did not run. Browser collection pins the target host in Chromium and re-validates other hosts per request, but run the scanner on a host with egress isolation for defense in depth.
 
 ## Priority summary
 
-Every report includes an `analysis` block (computed on read, not stored): risk level, an English and Hindi summary, the top five fixes ranked by severity, confidence and urgency, who to contact, and what could not be checked. It is rule-based; no AI model or API is used. The Hindi text should be reviewed by a native speaker before customer use.
+Every report includes an `analysis` block (computed on read, not stored): risk level, an English, Hindi and Marathi summary, the top five fixes ranked by severity, confidence and urgency, who to contact, and what could not be checked. It is rule-based; no AI model or API is used. The Hindi and Marathi texts should be reviewed by native speakers before customer use.
 
 ## Free and paid report view
 

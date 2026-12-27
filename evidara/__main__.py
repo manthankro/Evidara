@@ -17,7 +17,19 @@ def main(argv: list[str] | None = None) -> int:
     serve.add_argument("--host", default="127.0.0.1")
     serve.add_argument("--port", type=int, default=8000)
     serve.add_argument("--reload", action="store_true", help="Development auto-reload (never on untrusted networks)")
+    backup = sub.add_parser("backup", help="Write a consistent SQLite backup snapshot")
+    backup.add_argument("--output", required=True, help="Destination file (must not already exist)")
     args = parser.parse_args(argv)
+    if args.command == "backup":
+        from . import storage
+
+        try:
+            destination = storage.backup_report(args.output)
+        except (FileExistsError, OSError) as exc:
+            print(f"Backup failed ({type(exc).__name__}). Choose a new destination path.")
+            return 1
+        print(f"Backup written to {destination} ({destination.stat().st_size} bytes)")
+        return 0
     if args.command == "serve":
         import uvicorn
 

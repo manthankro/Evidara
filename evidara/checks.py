@@ -19,7 +19,7 @@ import dns.resolver
 import httpcore
 import httpx
 
-from .secret_patterns import secret_types
+from .secret_patterns import assignment_secret_present, secret_types
 
 MAX_SCRIPTS = 8
 MAX_SCRIPT_BYTES = 1_048_576
@@ -42,12 +42,12 @@ def public_addresses(host: str) -> list[str]:
             raise ValueError("Public DNS validation could not complete. Try again later.") from exc
         if answer.rrset:
             addresses.update(str(record) for record in answer)
-    addresses = sorted(addresses)
-    for raw in addresses:
+    ordered = sorted(addresses)
+    for raw in ordered:
         address = ipaddress.ip_address(raw.split("%", 1)[0])
         if not address.is_global:
             raise ValueError("The site resolves to a non-public network address and cannot be scanned.")
-    return addresses
+    return ordered
 
 
 def _connect_public(port: int, addresses: list[str], timeout: float) -> socket.socket:
@@ -87,7 +87,7 @@ class _PinnedNetworkBackend(httpcore.SyncBackend):
             if remaining <= 0:
                 raise httpcore.ConnectTimeout("Public connection budget exceeded.")
             try:
-                return super().connect_tcp(address, port, remaining, local_address, socket_options)
+                return super().connect_tcp(address, port, remaining, local_address, socket_options)  # type: ignore[arg-type]  # httpcore stub is narrower than its runtime
             except (OSError, httpcore.NetworkError, httpcore.TimeoutException) as exc:
                 last_error = exc
         if last_error:
@@ -345,6 +345,8 @@ def secret_findings(body: str, page_url: str, timeout: float, user_agent: str,
             urls.append(target.geturl())
     complete = complete and len(urls) <= MAX_SCRIPTS
     found = set(secret_types(body))
+    if assignment_secret_present(body):
+        found.add("hardcoded credential")
     for url in urls[:MAX_SCRIPTS]:
         if deadline_end is not None and monotonic() > deadline_end:
             complete = False
@@ -352,6 +354,8 @@ def secret_findings(body: str, page_url: str, timeout: float, user_agent: str,
         code, whole = _fetch_script(url, host, timeout, user_agent)
         complete = complete and whole
         found.update(secret_types(code))
+        if assignment_secret_present(code):
+            found.add("hardcoded credential")
     findings = [finding(
         "exposed_secret_" + label.lower().replace(" ", "_"), "critical",
         f"Possible {label} in public code",
@@ -403,6 +407,15 @@ def _cert_expiry_finding(cert: dict, *, verified: bool) -> dict:
         "Keep certificate renewal monitored.", "Website developer", "high")
 
 
+def _weak_cipher(cipher: tuple | None) -> bool:
+    """True for negotiated ciphers that are broken or below modern strength."""
+    if not cipher:
+        return False
+    name = str(cipher[0]).upper()
+    bits = cipher[2] if len(cipher) > 2 else 0
+    return bits < 128 or any(token in name for token in ("RC4", "DES", "NULL", "EXPORT", "MD5"))
+
+
 def _tls_findings(host: str, timeout: float, addresses: list[str]) -> list[dict]:
     """Verified TLS first; if that fails, read the presented cert unverified
     purely to classify expiry (an expired cert can never pass verification,
@@ -421,7 +434,14 @@ def _tls_findings(host: str, timeout: float, addresses: list[str]) -> list[dict]
         context = ssl.create_default_context()
         with (_connect_public(443, addresses, timeout) as sock,
               context.wrap_socket(sock, server_hostname=host) as tls):
-            return [_cert_expiry_finding(tls.getpeercert(), verified=True)]
+            result = [_cert_expiry_finding(tls.getpeercert() or {}, verified=True)]
+            cipher = tls.cipher()
+            if cipher and _weak_cipher(cipher):
+                result.append(finding("tls_weak_cipher", "high", "A weak TLS cipher was negotiated",
+                    f"The server negotiated {cipher[0]} ({cipher[2]}-bit) for this connection. Weak ciphers can be broken by attackers.",
+                    "Ask the hosting provider to disable RC4, DES/3DES and export ciphers and prefer AES-GCM or ChaCha20-Poly1305 suites with forward secrecy.",
+                    "Hosting provider", "high"))
+            return result
     except ssl.SSLCertVerificationError:
         pass
     except (OSError, ssl.SSLError, ValueError, KeyError):
@@ -434,7 +454,7 @@ def _tls_findings(host: str, timeout: float, addresses: list[str]) -> list[dict]
         context.verify_mode = ssl.CERT_NONE
         with (_connect_public(443, addresses, timeout) as sock,
               context.wrap_socket(sock, server_hostname=host) as tls):
-            return [_cert_expiry_finding(tls.getpeercert(), verified=False)]
+            return [_cert_expiry_finding(tls.getpeercert() or {}, verified=False)]
     except (OSError, ssl.SSLError, ValueError, KeyError):
         return [finding("tls_certificate_invalid", "high", "TLS certificate verification failed",
             "The trusted TLS verifier rejected the certificate for this hostname. This can reflect an expired "
@@ -443,28 +463,88 @@ def _tls_findings(host: str, timeout: float, addresses: list[str]) -> list[dict]
             "Website developer", "high")]
 
 
-def _security_txt_missing(scheme: str, host: str, timeout: float, user_agent: str,
-                          addresses: list[str]) -> bool:
-    """True only on a definitive HTTP error for a bounded GET.
+def _fetch_security_txt(scheme: str, host: str, timeout: float, user_agent: str,
+                        addresses: list[str]) -> tuple[str, str]:
+    """Fetch /.well-known/security.txt once. Returns (state, body).
 
-    HEAD is avoided (many servers 405 it although the file exists); redirects
-    and other inconclusive outcomes return False rather than a false finding.
+    State is "present" (200, body captured), "missing" (definitive HTTP
+    error), or "unknown" (405, redirect, network failure) — inconclusive
+    outcomes never become a finding. HEAD is avoided because many servers
+    405 it although the file exists.
     """
     url = f"{scheme}://{host}/.well-known/security.txt"
     started = monotonic()
+    body = bytearray()
     try:
         addresses = addresses or public_addresses(host)
         transport = _PinnedHTTPTransport(host, addresses)
         with (httpx.Client(timeout=timeout, follow_redirects=False, trust_env=False,
                            transport=transport, headers={"User-Agent": user_agent}) as client,
-              client.stream("GET", url, headers={"Range": "bytes=0-1023"}) as response):
-            for chunk in response.iter_raw():
-                if monotonic() - started > timeout or len(chunk) > 1024:
-                    break
+              client.stream("GET", url, headers={"Range": "bytes=0-16383"}) as response):
             status = response.status_code
+            if status == 200:
+                for chunk in response.iter_raw():
+                    if monotonic() - started > timeout:
+                        break
+                    body.extend(chunk[:16384 - len(body)])
+                    if len(body) >= 16384:
+                        break
     except (ValueError, httpx.HTTPError, httpcore.NetworkError, httpcore.TimeoutException, OSError):
-        return False
-    return status >= 400 and status != 405
+        return "unknown", ""
+    if status == 200:
+        return "present", body.decode("utf-8", errors="replace")
+    if status >= 400 and status != 405:
+        return "missing", ""
+    return "unknown", ""
+
+
+def _security_txt_missing(scheme: str, host: str, timeout: float, user_agent: str,
+                          addresses: list[str]) -> bool:
+    """True only on a definitive HTTP error for a bounded GET."""
+    return _fetch_security_txt(scheme, host, timeout, user_agent, addresses)[0] == "missing"
+
+
+def _parse_security_txt_expiry(value: str):
+    try:
+        parsed = datetime.fromisoformat(value.strip())
+    except ValueError:
+        return None
+    return parsed.replace(tzinfo=UTC) if parsed.tzinfo is None else parsed
+
+
+def _security_txt_finding(text: str) -> dict | None:
+    """Validate security.txt contents per RFC 9116; None when acceptable."""
+    fields: dict[str, list[str]] = {}
+    for raw_line in text.splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith("#"):
+            continue
+        name, separator, value = line.partition(":")
+        if separator:
+            fields.setdefault(name.strip().lower(), []).append(value.strip())
+    problems: list[str] = []
+    serious = False
+    if not fields.get("contact"):
+        problems.append("it has no Contact field")
+        serious = True
+    expires_values = fields.get("expires") or []
+    if not expires_values:
+        problems.append("it has no Expires field")
+    else:
+        expires = _parse_security_txt_expiry(expires_values[0])
+        if expires is None:
+            problems.append("its Expires date cannot be read")
+            serious = True
+        elif expires <= datetime.now(UTC):
+            problems.append("its Expires date has passed")
+            serious = True
+    if not problems:
+        return None
+    return finding("security_txt_invalid", "medium" if serious else "low",
+        "security.txt needs review",
+        "A security.txt file exists, but " + "; ".join(problems) + ".",
+        "Publish a security.txt with a Contact field and a future Expires date (RFC 9116).",
+        "Website owner", "high" if serious else "medium")
 
 
 def run_checks(url: str, timeout: float, user_agent: str, deep_token: str | None = None,
@@ -499,6 +579,8 @@ def run_checks(url: str, timeout: float, user_agent: str, deep_token: str | None
             ("x-content-type-options", "low", "Content type protection is missing", "Add X-Content-Type-Options: nosniff."),
             ("referrer-policy", "low", "Referrer policy is missing", "Set a Referrer-Policy appropriate to the site."),
             ("permissions-policy", "low", "Browser feature policy is missing", "Set a Permissions-Policy for browser features the site does not need."),
+            ("cross-origin-opener-policy", "low", "Cross-origin opener policy is missing", "Set Cross-Origin-Opener-Policy: same-origin after confirming popup flows still work."),
+            ("cross-origin-embedder-policy", "low", "Cross-origin embedder policy is missing", "Set Cross-Origin-Embedder-Policy after confirming third-party resources send CORS or CORP headers."),
         ]
         for header, severity, title, fix in checks:
             if header not in h:
@@ -572,10 +654,16 @@ def run_checks(url: str, timeout: float, user_agent: str, deep_token: str | None
             else:
                 from .deep_checks import deep_findings
                 findings.extend(deep_findings(host, final_url, body, timeout, user_agent, deadline_end))
-        if remaining() > 3 and _security_txt_missing(final_scheme, host, timeout, user_agent, final_addresses):
-            findings.append(finding("security_txt", "info", "No security.txt contact was found",
-                "A standard public security contact file was not available at the well-known path.",
-                "Consider publishing a security.txt file with an appropriate contact channel.", "Website owner", "medium"))
+        if remaining() > 3:
+            txt_status, txt_body = _fetch_security_txt(final_scheme, host, timeout, user_agent, final_addresses)
+            if txt_status == "missing":
+                findings.append(finding("security_txt", "info", "No security.txt contact was found",
+                    "A standard public security contact file was not available at the well-known path.",
+                    "Consider publishing a security.txt file with an appropriate contact channel.", "Website owner", "medium"))
+            elif txt_status == "present":
+                problem = _security_txt_finding(txt_body)
+                if problem:
+                    findings.append(problem)
 
     findings.extend(email_findings(host))
     dnssec = _has_dnssec_key(host)
@@ -699,6 +787,22 @@ def email_findings(host: str) -> list[dict]:
         findings.append(finding("mx", "info", "No mail exchanger was found",
             "This can be intentional for a domain that does not receive mail.",
             "Confirm whether the domain should receive email.", "Email administrator"))
+    if mx:
+        sts = lookup("_mta-sts." + host, "TXT")
+        if sts is not None and not any(re.match(r"^v=STSv1(?:;|$)", record, re.IGNORECASE) for record in sts):
+            findings.append(finding("mta_sts", "info", "MTA-STS was not found",
+                "Without MTA-STS, other mail servers may deliver to this domain over unencrypted connections or without verifying the certificate.",
+                "Ask the email administrator to publish an MTA-STS policy if the hosting provider supports it.", "Email administrator", "medium"))
+        tls_rpt = lookup("_smtp._tls." + host, "TXT")
+        if tls_rpt is not None and not any(re.match(r"^v=TLSRPTv1(?:;|$)", record, re.IGNORECASE) for record in tls_rpt):
+            findings.append(finding("tls_rpt", "info", "TLS reporting was not found",
+                "A TLS-RPT record lets other mail servers report failed encrypted deliveries so problems can be fixed.",
+                "Ask the email administrator to publish a TLS-RPT record pointing at a monitored mailbox.", "Email administrator", "medium"))
+    caa = lookup(host, "CAA")
+    if caa is not None and not caa:
+        findings.append(finding("caa", "info", "No CAA record was found",
+            "A CAA record restricts which certificate authorities may issue certificates for this domain. Without one, any trusted authority can issue.",
+            "Ask the domain administrator to publish a CAA record listing the authorities you use.", "Domain administrator", "medium"))
     selectors = ("default", "google", "selector1", "selector2", "k1", "mail", "dkim", "s1", "s2")
     found = False
     complete = True

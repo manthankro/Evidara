@@ -104,9 +104,23 @@ def run_corpus(monkeypatch):
     for i, (cert, verified, expected) in enumerate(cert_cases):
         record(f"B-cert-{i}-{expected}", checks._cert_expiry_finding(cert, verified=verified)["check_id"] == expected)
 
+    cipher_cases = [
+        (("ECDHE-RSA-AES256-GCM-SHA384", "TLSv1.2", 256), False),
+        (("AES128-GCM-SHA256", "TLSv1.2", 128), False),
+        (("DES-CBC3-SHA", "TLSv1", 168), True),
+        (("RC4-SHA", "TLSv1", 128), True),
+        (("EXP-RC4-MD5", "TLSv1", 40), True),
+        (None, False),
+    ]
+    for i, (cipher, expected) in enumerate(cipher_cases):
+        record(f"B-cipher-{i}", checks._weak_cipher(cipher) == expected)
+
     # ---- C. email/DNS records ----
     monkeypatch.setattr(checks, "email_findings", REAL_EMAIL_FINDINGS)
     good = {
+        "CAA": ['0 issue "letsencrypt.org"'],
+        "_mta-sts.example.com": ["v=STSv1; mx=mail.example.com"],
+        "_smtp._tls.example.com": ["v=TLSRPTv1; rua=mailto:tlsrpt@example.com"],
         "example.com": ["v=spf1 include:_spf.google.com -all"],
         "_dmarc.example.com": ["v=DMARC1; p=reject; rua=mailto:dmarc@example.com"],
         "default._domainkey.example.com": ["v=DKIM1; k=rsa; p=MIGfMA0GCSqGSIb3"],
@@ -114,10 +128,14 @@ def run_corpus(monkeypatch):
 
     def email_run(base, mx_records):
         def fake(name, kind):
+            if base.get("__all__") == "TIMEOUT":
+                raise dns.exception.Timeout()
             if kind == "MX" and name == "example.com":
                 if mx_records == "TIMEOUT":
                     raise dns.exception.Timeout()
                 return mx_records
+            if kind == "CAA" and name == "example.com":
+                return base.get("CAA", [])
             value = base.get(name, [])
             if value == "TIMEOUT":
                 raise dns.exception.Timeout()
@@ -128,12 +146,18 @@ def run_corpus(monkeypatch):
 
     mx_ok = ["10 mail.example.com."]
     ids = email_run(good, mx_ok)
-    for absent in ("spf", "spf_permissive", "dmarc", "dmarc_invalid", "dmarc_monitoring", "mx", "dkim", "dns_lookup_incomplete"):
+    for absent in ("spf", "spf_permissive", "dmarc", "dmarc_invalid", "dmarc_monitoring", "mx", "dkim", "dns_lookup_incomplete", "mta_sts", "tls_rpt", "caa"):
         record(f"C-good-absent-{absent}", absent not in ids)
 
     ids = email_run({}, [])
-    for present in ("spf", "dmarc", "mx", "dkim"):
+    for present in ("spf", "dmarc", "mx", "dkim", "caa"):
         record(f"C-missing-present-{present}", present in ids)
+    record("C-missing-no-mail-checks-without-mx", "mta_sts" not in ids and "tls_rpt" not in ids)
+
+    no_sts = {k: v for k, v in good.items() if k not in ("_mta-sts.example.com", "_smtp._tls.example.com")}
+    ids = email_run(no_sts, mx_ok)
+    record("C-mta-sts-missing-flagged", "mta_sts" in ids)
+    record("C-tls-rpt-missing-flagged", "tls_rpt" in ids)
     record("C-missing-no-incomplete", "dns_lookup_incomplete" not in ids)
 
     ids = email_run({**good, "example.com": ["v=spf1 include:_spf.google.com ?all"]}, mx_ok)
@@ -172,10 +196,7 @@ def run_corpus(monkeypatch):
     ids = email_run({**good, "_dmarc.example.com": ["v=DMARC1; p=reject", "v=DMARC1; p=none"]}, mx_ok)
     record("C-dmarc-duplicate-record", "dmarc_invalid" in ids)
 
-    timeout_table = {name: "TIMEOUT" for name in
-                     ["example.com", "_dmarc.example.com"] + [f"{sel}._domainkey.example.com" for sel in
-                                                              ("default", "google", "selector1", "selector2", "k1", "mail", "dkim", "s1", "s2")]}
-    ids = email_run(timeout_table, "TIMEOUT")
+    ids = email_run({"__all__": "TIMEOUT"}, "TIMEOUT")
     record("C-dns-timeout-single-incomplete", ids == ["dns_lookup_incomplete"])
 
     # ---- D. HTTP headers / cookies via run_checks ----
@@ -190,7 +211,7 @@ def run_corpus(monkeypatch):
     monkeypatch.setattr(checks, "public_addresses", lambda host: ["93.184.216.34"])
     monkeypatch.setattr(checks, "_has_dnssec_key", lambda host: True)
     monkeypatch.setattr(checks, "_supports_legacy_tls", lambda *a, **k: False)
-    monkeypatch.setattr(checks, "_security_txt_missing", lambda *a, **k: False)
+    monkeypatch.setattr(checks, "_fetch_security_txt", lambda *a, **k: current.get("security_txt", ("unknown", "")))
     monkeypatch.setattr(checks, "_tls_findings", lambda *a, **k: [])
 
     protected = [
@@ -199,14 +220,17 @@ def run_corpus(monkeypatch):
         ("x-content-type-options", "nosniff"),
         ("referrer-policy", "no-referrer"),
         ("permissions-policy", "camera=()"),
+        ("cross-origin-opener-policy", "same-origin"),
+        ("cross-origin-embedder-policy", "require-corp"),
         ("x-frame-options", "DENY"),
         ("content-type", "text/html"),
         ("set-cookie", "s=1; Secure; HttpOnly; SameSite=Lax; Path=/"),
     ]
 
-    def run_with(headers, body="<html><body>hello</body></html>"):
+    def run_with(headers, body="<html><body>hello</body></html>", security_txt=("unknown", "")):
         current["headers"] = headers
         current["body"] = body
+        current["security_txt"] = security_txt
         return [f["check_id"] for f in checks.run_checks("https://example.com/", 1, "test")]
 
     def swap(headers, name, value):
@@ -218,14 +242,16 @@ def run_corpus(monkeypatch):
     ids = run_with(protected)
     for absent in ("header_strict-transport-security", "header_content-security-policy",
                    "header_x-content-type-options", "header_referrer-policy",
-                   "header_permissions-policy", "frame_protection", "hsts_disabled",
+                   "header_permissions-policy", "header_cross-origin-opener-policy",
+                   "header_cross-origin-embedder-policy", "frame_protection", "hsts_disabled",
                    "nosniff_invalid", "cookie_flags", "server_disclosure"):
         record(f"D-protected-absent-{absent}", absent not in ids)
 
     ids = run_with([("content-type", "text/html")])
     for present in ("header_strict-transport-security", "header_content-security-policy",
                     "header_x-content-type-options", "header_referrer-policy",
-                    "header_permissions-policy", "frame_protection"):
+                    "header_permissions-policy", "header_cross-origin-opener-policy",
+                    "header_cross-origin-embedder-policy", "frame_protection"):
         record(f"D-bare-present-{present}", present in ids)
 
     ids = run_with(swap(protected, "strict-transport-security", "max-age=0"))
@@ -294,6 +320,26 @@ def run_corpus(monkeypatch):
     ids = run_with(protected, "<html><body>all clean here</body></html>")
     record("D-body-clean", not any(i.startswith("exposed_secret") for i in ids))
 
+    ids = run_with(protected, '<html><body>password = "x9kP2mQ7zR4vW8"</body></html>')
+    record("D-assignment-secret-body", "exposed_secret_hardcoded_credential" in ids)
+    ids = run_with(protected, '<html><body>password = "changeme123456"</body></html>')
+    record("D-assignment-placeholder-ok", "exposed_secret_hardcoded_credential" not in ids)
+    ids = run_with(protected, '<html><body>api_key = os.environ["API_KEY"]</body></html>')
+    record("D-assignment-env-lookup-ok", "exposed_secret_hardcoded_credential" not in ids)
+
+    valid_txt = "Contact: mailto:security@example.com\nExpires: 2999-01-01T00:00:00Z\n"
+    ids = run_with(protected, security_txt=("present", valid_txt))
+    record("D-security-txt-valid", "security_txt" not in ids and "security_txt_invalid" not in ids)
+    expired_txt = "Contact: mailto:security@example.com\nExpires: 2020-01-01T00:00:00Z\n"
+    ids = run_with(protected, security_txt=("present", expired_txt))
+    record("D-security-txt-expired", "security_txt_invalid" in ids)
+    ids = run_with(protected, security_txt=("present", "Expires: 2999-01-01T00:00:00Z\n"))
+    record("D-security-txt-no-contact", "security_txt_invalid" in ids)
+    ids = run_with(protected, security_txt=("missing", ""))
+    record("D-security-txt-missing", "security_txt" in ids and "security_txt_invalid" not in ids)
+    ids = run_with(protected, security_txt=("unknown", ""))
+    record("D-security-txt-unknown-no-finding", "security_txt" not in ids and "security_txt_invalid" not in ids)
+
     # ---- E. code scan ----
     def scan_ids(files):
         with tempfile.TemporaryDirectory() as tmp:
@@ -323,6 +369,28 @@ def run_corpus(monkeypatch):
     for files, check_id, should, name in code_cases:
         record(f"E-{name}", (check_id in scan_ids(files)) == should)
     record("E-clean", scan_ids({"app.py": "def add(a, b):\n    return a + b\n"}) == [])
+
+    ids = scan_ids({"settings.ini": 'api_key = "x9kP2mQ7zR4vW8zz"\n'})
+    record("E-ini-hardcoded-credential", "code_secret_hardcoded_credential" in ids)
+    ids = scan_ids({"settings.ini": 'api_key = "your-key-here-1234"\n'})
+    record("E-ini-placeholder-ok", "code_secret_hardcoded_credential" not in ids)
+
+    def packages_of(files):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for name, content in files.items():
+                (root / name).write_text(content)
+            return code_scan._packages(root)
+
+    record("E-osv-gemfile", ("RubyGems", "rake", "13.2.1") in packages_of(
+        {"Gemfile.lock": "GEM\n  specs:\n    rake (13.2.1)\n\nPLATFORMS\n  ruby\n\nDEPENDENCIES\n  rake\n"}))
+    record("E-osv-cargo", ("crates.io", "serde", "1.0.210") in packages_of(
+        {"Cargo.lock": '[[package]]\nname = "serde"\nversion = "1.0.210"\nsource = "registry+https://github.com/rust-lang/crates.io-index"\n'}))
+    record("E-osv-go", ("Go", "github.com/pkg/errors", "v0.9.1") in packages_of(
+        {"go.mod": "module example.com/app\n\ngo 1.22\n\nrequire github.com/pkg/errors v0.9.1\n"}))
+    record("E-osv-maven", ("Maven", "org.apache.logging.log4j:log4j-core", "2.14.1") in packages_of(
+        {"pom.xml": "<project><dependencies><dependency><groupId>org.apache.logging.log4j</groupId>"
+                    "<artifactId>log4j-core</artifactId><version>2.14.1</version></dependency></dependencies></project>"}))
 
     # ---- F. browser analysis ----
     def ev(url, status=200, body='{"ok": true}', **kw):

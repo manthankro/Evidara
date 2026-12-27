@@ -77,6 +77,9 @@ label{display:block;font-size:14px;font-weight:600;margin-bottom:8px}
 .btn.primary:hover{background:var(--navy-2);border-color:var(--navy-2)}
 .btn.wide{width:100%;min-height:50px;font-size:16px}
 .btn.small{min-height:36px;padding:0 14px}
+.btn.danger{border-color:#fca5a5;color:#b91c1c}
+.btn.danger:hover{background:#fef2f2;border-color:#f87171}
+.lang-picker select{font:600 14px var(--font);min-height:44px;border:1.5px solid var(--line);border-radius:10px;background:#fff;color:var(--navy);padding:0 10px}
 .btn:disabled{opacity:.65;cursor:wait}
 .spinner{width:16px;height:16px;border:2px solid #ffffff80;border-top-color:#fff;border-radius:50%;animation:spin .8s linear infinite}
 @keyframes spin{to{transform:rotate(360deg)}}

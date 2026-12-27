@@ -2,6 +2,15 @@
 
 Entries describe repository work, not published releases or production deployments.
 
+## 2026-12-27 — audit follow-up: async jobs, privacy, i18n, accuracy depth
+
+- Async website scans (`POST /api/scans/async` + `GET /api/scan-jobs/{id}` polling) with elapsed-time progress in the UI; the synchronous endpoint is unchanged for compatibility. Code scans remain synchronous.
+- Early report deletion (`DELETE /api/scans/{id}` + Delete button, unlock-gated when the paid tier is on), `python -m evidara backup` snapshots, `/metrics` counters and `X-Request-ID` correlation in logs.
+- Accuracy depth: COOP/COEP header checks, weak TLS cipher detection, CAA/MTA-STS/TLS-RPT presence, RFC 9116 `security.txt` Contact/Expires validation, generic hardcoded-credential detection in web bodies and config files, and OSV ecosystems for RubyGems, crates.io, Go and Maven.
+- Summaries and UI chrome now in English, Hindi and Marathi (finding texts remain English).
+- CI/CD: coverage gate (75% of `evidara/`), clean mypy run, pip-audit (Pillow CVE-2026-137940 ignored until a fix ships), CodeQL, Trivy secret/image scans, Python 3.14 matrix, nightly badssl live-accuracy smoke, tag-driven releases, pre-commit hooks, and `vercel.json` disabling the legacy Vercel Git integration that failed every PR check.
+- Tests: 132 passed + 4 live-network smoke tests skipped outside nightly; browser collection covered with a fake Playwright (browser_scan coverage 38% -> 84%); `httpx2` adopted for the test client (Starlette deprecation resolved).
+
 ## 2026-12-27 — hardening, accuracy and deployment pass
 
 - Browser observation: target-host Chromium pinning, per-request host revalidation, capped response-body capture, same-registrable-domain (api.*) endpoint analysis, 2xx sensitive-field detection including `access_token`-style keys.

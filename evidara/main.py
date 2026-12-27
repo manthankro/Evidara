@@ -9,7 +9,9 @@ import os
 import re
 import sqlite3
 from collections import defaultdict, deque
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager, suppress
+from contextvars import ContextVar
 from datetime import UTC, datetime
 from pathlib import Path
 from threading import BoundedSemaphore, Lock
@@ -35,6 +37,7 @@ from .pdf_report import render_pdf
 from .scoring import score_findings
 from .storage import (
     check_storage,
+    delete_report,
     get_report,
     initialize,
     purge_expired,
@@ -47,6 +50,22 @@ log = logging.getLogger(__name__)
 DISCLOSURE_VERSION = "2026-12-22-v3"
 STATIC = Path(__file__).parent / "static"
 UNLOCK_COOKIE = "evidara_unlock"
+
+_request_id_ctx: ContextVar[str] = ContextVar("evidara_request_id", default="-")
+
+
+def _rid() -> str:
+    return _request_id_ctx.get()
+
+
+_METRICS = {"scans_total": 0, "scans_failed": 0, "code_scans_total": 0, "code_scans_failed": 0,
+            "jobs_total": 0, "unlock_success": 0, "unlock_failed": 0, "deletions_total": 0}
+_METRICS_LOCK = Lock()
+
+
+def _bump(name: str) -> None:
+    with _METRICS_LOCK:
+        _METRICS[name] = _METRICS.get(name, 0) + 1
 
 try:
     _DOCS_ENABLED = config.docs_enabled()
@@ -107,7 +126,14 @@ def _request_is_https(request: Request) -> bool:
 
 @app.middleware("http")
 async def privacy_headers(request: Request, call_next):
-    response = await call_next(request)
+    incoming = request.headers.get("x-request-id", "")
+    request_id = incoming if re.fullmatch(r"[A-Za-z0-9-]{8,64}", incoming) else uuid4().hex
+    token = _request_id_ctx.set(request_id)
+    try:
+        response = await call_next(request)
+    finally:
+        _request_id_ctx.reset(token)
+    response.headers["X-Request-ID"] = request_id
     response.headers["Referrer-Policy"] = "no-referrer"
     response.headers["X-Content-Type-Options"] = "nosniff"
     response.headers["X-Frame-Options"] = "DENY"
@@ -117,7 +143,7 @@ async def privacy_headers(request: Request, call_next):
         del response.headers["Content-Security-Policy"]
     if _request_is_https(request):
         response.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
-    if (request.url.path.startswith(("/api/scans", "/api/code-scans"))
+    if (request.url.path.startswith(("/api/scans", "/api/code-scans", "/api/scan-jobs"))
             or request.url.path in ("/api/ready", "/api/verification")):
         response.headers["Cache-Control"] = "no-store"
     return response
@@ -173,9 +199,10 @@ def create_code_scan(payload: CodeScanRequest, request: Request) -> dict:
         except ScanDeadlineExceeded as exc:
             raise HTTPException(504, "Code scan time budget exceeded. No report was saved. Try again later.") from exc
         except RuntimeError as exc:
-            log.warning("code scan failed stage=execution error_type=%s", type(exc).__name__)
+            log.warning("code scan failed stage=execution error_type=%s request_id=%s", type(exc).__name__, _rid())
             raise HTTPException(502, "The repository could not be scanned safely. Try again later.") from exc
         score, grade = score_findings(findings)
+        _bump("code_scans_total")
         now = datetime.now(UTC).isoformat()
         report = {"id": str(uuid4()), "url": f"https://{domain}", "domain": domain, "created_at": now,
                   "consented_at": now, "disclosure_version": DISCLOSURE_VERSION, "score": score, "grade": grade,
@@ -185,6 +212,9 @@ def create_code_scan(payload: CodeScanRequest, request: Request) -> dict:
         except (sqlite3.Error, OSError) as exc:
             raise HTTPException(503, "The report could not be saved. Please try again later.") from exc
         return _present(report_expiry(report))
+    except HTTPException:
+        _bump("code_scans_failed")
+        raise
     finally:
         _scan_slots.release()
 
@@ -217,7 +247,7 @@ def ready() -> dict:
         config.validate_config()
         check_storage()
     except ConfigError as exc:
-        log.error("readiness config invalid error=%s", exc)
+        log.error("readiness config invalid error=%s request_id=%s", exc, _rid())
         raise HTTPException(503, "Report storage is unavailable.") from exc
     except (sqlite3.Error, OSError) as exc:
         raise HTTPException(503, "Report storage is unavailable.") from exc
@@ -317,7 +347,12 @@ def create_scan(payload: ScanRequest, request: Request) -> dict:
         _refund_rate_limit(client_ip)
         raise HTTPException(503, "Scan capacity is busy. Please try again later.", headers={"Retry-After": "5"})
     try:
-        return _create_report(payload)
+        result = _create_report(payload)
+        _bump("scans_total")
+        return result
+    except HTTPException:
+        _bump("scans_failed")
+        raise
     finally:
         _scan_slots.release()
 
@@ -326,17 +361,20 @@ def _create_report(payload: ScanRequest) -> dict:
     try:
         url = validate_target(payload.url, resolve=False)
         started = monotonic()
-        arguments = [config.timeout_seconds(), config.user_agent()]
+        scan_timeout = config.timeout_seconds()
+        scanner_ua = config.user_agent()
         if payload.deep:
             secret = verification_secret()
             if not secret:
                 raise HTTPException(400, "Deep checks are not enabled on this server.")
-            arguments.append(ownership_token(urlparse(url).hostname or "", secret))
-        findings = run_checks(url, *arguments)
+            findings = run_checks(url, scan_timeout, scanner_ua,
+                                    ownership_token(urlparse(url).hostname or "", secret))
+        else:
+            findings = run_checks(url, scan_timeout, scanner_ua)
     except HTTPException:
         raise
     except ConfigError as exc:
-        log.error("scanner configuration invalid error=%s", exc)
+        log.error("scanner configuration invalid error=%s request_id=%s", exc, _rid())
         raise HTTPException(503, "Server configuration is unavailable. Please try again later.") from exc
     except PermissionError as exc:
         raise HTTPException(403, "We could not find the ownership proof. Add it, wait for DNS to update and retry.") from exc
@@ -345,7 +383,7 @@ def _create_report(payload: ScanRequest) -> dict:
     except ValueError as exc:
         raise HTTPException(422, "Enter a valid public website; destination validation must complete safely.") from exc
     except Exception as exc:
-        log.warning("website scan failed stage=execution error_type=%s", type(exc).__name__)
+        log.warning("website scan failed stage=execution error_type=%s request_id=%s", type(exc).__name__, _rid())
         raise HTTPException(502, "The site could not be scanned safely. Check the URL and try again.") from exc
     score, grade = score_findings(findings)
     now = datetime.now(UTC).isoformat()
@@ -379,11 +417,13 @@ def unlock_report(scan_id: str, payload: UnlockRequest, request: Request) -> JSO
     if not unlock_secret():
         return JSONResponse({"unlocked": True, "locked": False})
     if not _is_unlocked(scan_id, payload.code, request, allow_cookie=False):
+        _bump("unlock_failed")
         raise HTTPException(402, "That code did not match this report.")
     response = JSONResponse({"unlocked": True, "locked": False})
     response.set_cookie(UNLOCK_COOKIE, payload.code.strip().upper(), max_age=90 * 24 * 3600,
                         path=f"/api/scans/{report['id']}", httponly=True, samesite="lax",
                         secure=_request_is_https(request))
+    _bump("unlock_success")
     return response
 
 
@@ -406,7 +446,109 @@ def export_pdf(scan_id: str, request: Request, unlock: str | None = None) -> Res
     try:
         content = render_pdf(report)
     except Exception as exc:
-        log.warning("pdf render failed stage=export error_type=%s", type(exc).__name__)
+        log.warning("pdf render failed stage=export error_type=%s request_id=%s", type(exc).__name__, _rid())
         raise HTTPException(502, "The PDF could not be generated. Try the JSON export.") from exc
     return Response(content, media_type="application/pdf",
                     headers={"Content-Disposition": f'attachment; filename="evidara-{report["id"]}.pdf"'})
+
+
+# ---------- asynchronous scan jobs ----------
+
+_job_executor = ThreadPoolExecutor(max_workers=2, thread_name_prefix="evidara-scan")
+_jobs: dict[str, dict] = {}
+_jobs_lock = Lock()
+_MAX_ACTIVE_JOBS = 12
+_MAX_STORED_JOBS = 200
+
+
+def _prune_jobs_locked() -> None:
+    if len(_jobs) <= _MAX_STORED_JOBS:
+        return
+    for job_id in [jid for jid, job in _jobs.items() if job["status"] in ("done", "failed")]:
+        if len(_jobs) <= _MAX_STORED_JOBS:
+            break
+        del _jobs[job_id]
+
+
+def _active_jobs_locked() -> int:
+    return sum(1 for job in _jobs.values() if job["status"] in ("queued", "running"))
+
+
+def _run_scan_job(job_id: str, payload: ScanRequest, request_id: str = "-") -> None:
+    _request_id_ctx.set(request_id)
+    with _jobs_lock:
+        _jobs[job_id]["status"] = "running"
+    _scan_slots.acquire()
+    try:
+        report = _create_report(payload)
+        _bump("scans_total")
+        outcome = {"status": "done", "report_id": report["id"], "error": None}
+    except HTTPException as exc:
+        _bump("scans_failed")
+        outcome = {"status": "failed", "report_id": None,
+                   "error": exc.detail if isinstance(exc.detail, str) else "The scan could not be completed."}
+    except Exception as exc:  # noqa: BLE001  # worker safety net: convert any failure to a job outcome, never leak internals
+        _bump("scans_failed")
+        log.warning("async scan job failed stage=execution error_type=%s request_id=%s", type(exc).__name__, _rid())
+        outcome = {"status": "failed", "report_id": None, "error": "The site could not be scanned safely. Try again later."}
+    finally:
+        _scan_slots.release()
+    with _jobs_lock:
+        _jobs[job_id].update(outcome)
+
+
+@app.post("/api/scans/async", status_code=202)
+def create_scan_async(payload: ScanRequest, request: Request) -> dict:
+    """Queue a website scan; poll GET /api/scan-jobs/{id} for the report id."""
+    if payload.consent is not True:
+        raise HTTPException(400, "Please confirm that you own this site or have permission to scan it.")
+    client_ip = _client_ip(request)
+    _rate_limit(client_ip)
+    job_id = str(uuid4())
+    with _jobs_lock:
+        _prune_jobs_locked()
+        full = _active_jobs_locked() >= _MAX_ACTIVE_JOBS
+        if not full:
+            _jobs[job_id] = {"job_id": job_id, "status": "queued", "report_id": None, "error": None}
+    if full:
+        _refund_rate_limit(client_ip)
+        raise HTTPException(503, "Scan capacity is busy. Please try again later.", headers={"Retry-After": "5"})
+    _job_executor.submit(_run_scan_job, job_id, payload, _rid())
+    _bump("jobs_total")
+    return {"job_id": job_id, "status": "queued"}
+
+
+@app.get("/api/scan-jobs/{job_id}")
+def read_scan_job(job_id: str) -> dict:
+    with _jobs_lock:
+        job = _jobs.get(job_id)
+        snapshot = dict(job) if job is not None else None
+    if snapshot is None:
+        raise HTTPException(404, "Scan job not found.")
+    return snapshot
+
+
+@app.delete("/api/scans/{scan_id}", status_code=204)
+def delete_scan(scan_id: str, request: Request) -> Response:
+    """Delete a report early (requires unlock cookie when the paid tier is on)."""
+    if not _is_unlocked(scan_id, None, request):
+        raise HTTPException(402, "Unlock this report before deleting it.")
+    _rate_limit("delete:" + _client_ip(request), 30)
+    try:
+        deleted = delete_report(scan_id)
+    except (sqlite3.Error, OSError) as exc:
+        log.warning("report delete failed stage=storage error_type=%s request_id=%s", type(exc).__name__, _rid())
+        raise HTTPException(503, "The report could not be deleted. Please try again later.") from exc
+    if not deleted:
+        raise HTTPException(404, "Report not found.")
+    _bump("deletions_total")
+    return Response(status_code=204)
+
+
+@app.get("/metrics")
+def metrics() -> Response:
+    """Value-free Prometheus-style counters for operators (scrape internally only)."""
+    with _METRICS_LOCK:
+        snapshot = dict(_METRICS)
+    body = "".join(f"evidara_{name} {value}\n" for name, value in sorted(snapshot.items()))
+    return Response(body, media_type="text/plain; version=0.0.4; charset=utf-8")

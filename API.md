@@ -95,6 +95,26 @@ Score weights: critical 15, high 8, medium 4, low 2, info 0; score is clamped to
 
 FastAPI request validation errors use its standard 422 JSON validation body. Application errors use `{"detail":"..."}`. Clients should not rely on exact prose for branching.
 
+### `POST /api/scans/async`
+
+Queues the same website scan as `POST /api/scans` (identical consent, rate-limit and capacity rules; a full queue refunds the rate token and returns 503).
+
+**202 response:** `{"job_id": "...", "status": "queued"}`. Poll the job endpoint; on `done`, fetch the report with `GET /api/scans/{report_id}`.
+
+### `GET /api/scan-jobs/{job_id}`
+
+**200 response:** `{"job_id", "status": "queued|running|done|failed", "report_id", "error"}`. Job state is process-local. Unknown jobs return 404. Failed jobs carry a generic user-facing error only.
+
+### `DELETE /api/scans/{scan_id}`
+
+Deletes a report early. When the paid tier is enabled, a valid unlock cookie is required (402 otherwise). Rate-limited to 30 attempts per hour per client.
+
+**204** on success; 404 when the report is unknown, expired, or already deleted.
+
+## GET /metrics
+
+Prometheus-style value-free counters: `evidara_scans_total`, `evidara_scans_failed`, `evidara_code_scans_total`, `evidara_code_scans_failed`, `evidara_jobs_total`, `evidara_unlock_success`, `evidara_unlock_failed`, `evidara_deletions_total`. Scrape only from trusted networks. Every response also carries an `X-Request-ID` header (a well-formed client value is echoed, otherwise one is generated); failure logs include it.
+
 ### `GET /api/scans/{scan_id}`
 
 Retrieve a report. `scan_id` must be a UUID string. Possession of the UUID grants access; no user identity is checked.
@@ -162,7 +182,7 @@ There is no version prefix beyond `/api` in MVP. Preserve existing response fiel
 
 ## Release additions (2026-10-30)
 
-Consent requires an actual JSON boolean `true`; string and numeric coercion are rejected with 422. Report responses include derived ISO-8601 UTC `expires_at` (90 days after creation). Expired and nonexistent reports return the same 404 for reads and exports. `GET /api/scans/{scan_id}/export.pdf` downloads an English PDF with `application/pdf` and an attachment filename. No report data is sent to a PDF provider. JSON and PDF downloads can outlive link expiry.
+Consent requires an actual JSON boolean `true`; string and numeric coercion are rejected with 422. Report responses include derived ISO-8601 UTC `expires_at` (90 days after creation). Expired and nonexistent reports return the same 404 for reads and exports. Reports can also be deleted early with `DELETE /api/scans/{id}` (see above). `GET /api/scans/{scan_id}/export.pdf` downloads an English PDF with `application/pdf` and an attachment filename. No report data is sent to a PDF provider. JSON and PDF downloads can outlive link expiry.
 
 All scan API responses carry `Cache-Control: no-store` and `Referrer-Policy: no-referrer`. A 429 scan limit response includes `Retry-After: 3600`. The process-local limiter prunes old clients, serializes updates, and caps active client buckets at 10,000 (503 when capacity is exhausted).
 
@@ -170,7 +190,7 @@ Findings distinguish resolver failures (`dns_lookup_incomplete`, informational) 
 
 ## Failure handling audit (2026-10-31)
 
-Report creation, retrieval, and both exports translate SQLite/filesystem unavailability into generic JSON 503 responses. Error responses retain report privacy headers. Malformed URL parser messages do not echo submitted port text. JSON attachment filenames use the canonical stored UUID.
+Report creation, async job creation, retrieval, deletion, and both exports translate SQLite/filesystem unavailability into generic JSON 503 responses. Error responses retain report privacy headers. Malformed URL parser messages do not echo submitted port text. JSON attachment filenames use the canonical stored UUID.
 
 At most two scans execute concurrently in a process. Excess submissions return 503 with `Retry-After: 5` before outbound work; attempts still consume the per-client allowance. This cap is not shared across instances. HTTP transport failures produce informational partial findings and do not reduce the score as a confirmed website defect.
 

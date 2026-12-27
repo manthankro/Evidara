@@ -28,7 +28,7 @@ Do not add AI, message queues, cache, frontend framework, ORM, or cloud provider
 
 ## Runtime architecture
 
-One FastAPI process serves static assets, JSON endpoints, scan orchestration, and persistence. A scan is synchronous in the request lifecycle and stores the completed report in SQLite.
+One FastAPI process serves static assets, JSON endpoints, scan orchestration, and persistence. Website scans can run synchronously or as queued async jobs (`POST /api/scans/async` + polling); code scans are synchronous. Completed reports are stored in SQLite.
 
 ```text
 Browser (HTML/CSS/JS)
@@ -229,6 +229,12 @@ For HTTP and TLS connections to a submitted website, resolve A and AAAA records 
 - Runs only after DNS-TXT or well-known-file ownership proof (HMAC token derived from `EVIDARA_VERIFY_SECRET`).
 - Bounded same-host fetches for exposed `.env`/`.git`/source maps and a CORS reflection probe; contents are never stored.
 - Optional Playwright pass (read-only) lists same-registrable-domain API calls and reports loops, 5xx, slow calls, console errors, and sensitive-looking anonymous fields. The target host is pinned in Chromium via host-resolver rules and other hosts are re-validated per request; response bodies are copied only when a capped content-length is declared. Deployment egress isolation is still required.
+
+### Async jobs, metrics and report lifecycle — `evidara/main.py`, `evidara/storage.py`
+
+- `POST /api/scans/async` queues website scans on a 2-thread in-process executor with the same subprocess isolation, deadlines, rate limiting and scan-slot capacity as the sync endpoint; clients poll `GET /api/scan-jobs/{id}` and then fetch the report normally. Job state is process-local, like the limiter and capacity slots — multi-instance deployments need a shared queue/store (known MVP ceiling).
+- Every response carries `X-Request-ID` (a well-formed client value is echoed); failure logs include it. `GET /metrics` exposes value-free counters for internal scraping.
+- `DELETE /api/scans/{id}` deletes a report early (unlock cookie required when the paid tier is enabled). `python -m evidara backup --output <path>` writes consistent snapshots via SQLite's online backup API and refuses to overwrite.
 
 ### Analyst and paywall — `evidara/analyst.py`, `evidara/paywall.py`
 

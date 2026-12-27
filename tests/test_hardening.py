@@ -133,7 +133,7 @@ def _run_with_cookie(monkeypatch, cookie):
     monkeypatch.setattr("evidara.checks.public_addresses", lambda host: ["93.184.216.34"])
     monkeypatch.setattr("evidara.checks._has_dnssec_key", lambda host: True)
     monkeypatch.setattr("evidara.checks._supports_legacy_tls", lambda *a: False)
-    monkeypatch.setattr("evidara.checks._security_txt_missing", lambda *a, **k: False)
+    monkeypatch.setattr("evidara.checks._fetch_security_txt", lambda *a, **k: ("unknown", ""))
     monkeypatch.setattr("evidara.checks._connect_public", lambda *a: (_ for _ in ()).throw(OSError("fixture")))
     return checks.run_checks("https://example.com/", 1, "test")
 

@@ -101,6 +101,40 @@ def save_report(report: dict) -> None:
             for f in report["findings"]])
 
 
+def delete_report(scan_id: str) -> bool:
+    """Delete one report (findings cascade). Returns True if a row was removed."""
+    try:
+        scan_id = str(UUID(scan_id))
+    except ValueError:
+        return False
+    with connection() as db:
+        return db.execute("DELETE FROM scans WHERE id=?", (scan_id,)).rowcount > 0
+
+
+def backup_report(destination: str | Path) -> Path:
+    """Write a consistent SQLite snapshot via the online backup API.
+
+    The destination must not already exist (refusing to overwrite protects
+    earlier backups). Backups contain bearer report IDs and findings, so
+    store them encrypted with access controls (see docs/OPERATIONS.md).
+    """
+    destination = Path(destination)
+    if destination.exists():
+        raise FileExistsError("Backup destination already exists.")
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    source = connect()
+    try:
+        target = sqlite3.connect(destination)
+        try:
+            with target:
+                source.backup(target)
+        finally:
+            target.close()
+    finally:
+        source.close()
+    return destination
+
+
 def get_report(scan_id: str) -> dict | None:
     try:
         scan_id = str(UUID(scan_id))
