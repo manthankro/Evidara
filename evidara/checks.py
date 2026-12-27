@@ -206,8 +206,9 @@ def _supports_legacy_tls(host: str, port: int, version: ssl.TLSVersion,
                          timeout: float, addresses: list[str]) -> bool:
     """Try a TLS handshake only; never send application data over legacy TLS."""
     try:
+        # codeql[py/insecure-protocol] Intentional legacy-TLS probe below: capped
+        # min/max at the probed version, handshake only, no application data.
         context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
-        context.minimum_version = ssl.TLSVersion.TLSv1_2
         context.check_hostname = False
         context.verify_mode = ssl.CERT_NONE
         context.minimum_version = version
@@ -452,6 +453,7 @@ def _tls_findings(host: str, timeout: float, addresses: list[str]) -> list[dict]
             "Retry and ask the hosting provider to confirm public TLS connectivity.", "Website developer", "low")]
     try:
         context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+        context.minimum_version = ssl.TLSVersion.TLSv1_2
         context.check_hostname = False
         context.verify_mode = ssl.CERT_NONE
         with (_connect_public(443, addresses, timeout) as sock,

@@ -166,8 +166,9 @@ def main() -> int:
         output = json.dumps({"findings": findings})
         if len(output.encode()) > MAX_OUTPUT_BYTES:
             raise RuntimeError("Output budget exceeded")
-        # codeql[py/clear-text-logging-sensitive-data] Findings carry secret-format
-        # labels only; matched secret values are never returned (secret_patterns).
+        # Findings carry secret-format labels only; matched secret values are
+        # never returned (see secret_patterns). Stdout here is the parent pipe.
+        # codeql[py/clear-text-logging-sensitive-data]
         print(output)
         return 0
     except PermissionError:
