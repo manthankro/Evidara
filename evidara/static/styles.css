@@ -81,6 +81,8 @@ label{display:block;font-size:14px;font-weight:600;margin-bottom:8px}
 .btn.small{min-height:36px;padding:0 14px}
 .btn.danger{border-color:#fca5a5;color:#b91c1c}
 .btn.danger:hover{background:#fef2f2;border-color:#f87171}
+.lang-picker{display:inline-flex;align-items:center;gap:8px}
+.lang-label{font-size:13px;font-weight:700;color:var(--muted)}
 .lang-picker select{font:600 14px var(--font);min-height:44px;border:1.5px solid var(--line);border-radius:10px;background:#fff;color:var(--navy);padding:0 10px}
 .btn:disabled{opacity:.65;cursor:wait}
 .spinner{width:16px;height:16px;border:2px solid #ffffff80;border-top-color:#fff;border-radius:50%;animation:spin .8s linear infinite}

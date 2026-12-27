@@ -48,6 +48,7 @@ const STRINGS = {
     proof_option1: "Option 1: add a DNS {type} record named {name} with the value {value}",
     proof_option2: "Option 2: publish a text file at {path} containing only {content}",
     proof_network: "We could not reach Evidara.",
+    lang_label: "Language",
     what_to_do: "What to do", best_contact: "Best next contact", next_contact: "Next contact",
     locked_word: "Locked", confidence_word: "confidence", scanned_word: "Scanned", expires_word: "Link expires",
     grade_word: "Grade", provisional_word: "Provisional grade", no_findings: "No findings",
@@ -105,6 +106,7 @@ const STRINGS = {
     proof_option1: "विकल्प 1: {name} नाम का DNS {type} रिकॉर्ड {value} मान के साथ जोड़ें",
     proof_option2: "विकल्प 2: {path} पर केवल {content} वाली पाठ फ़ाइल प्रकाशित करें",
     proof_network: "हम Evidara तक नहीं पहुँच सके।",
+    lang_label: "भाषा",
     what_to_do: "क्या करें", best_contact: "अगला सर्वोत्तम संपर्क", next_contact: "अगला संपर्क",
     locked_word: "लॉक", confidence_word: "विश्वास", scanned_word: "स्कैन किया गया", expires_word: "लिंक समाप्त",
     grade_word: "ग्रेड", provisional_word: "अस्थायी ग्रेड", no_findings: "कोई निष्कर्ष नहीं",
@@ -162,6 +164,7 @@ const STRINGS = {
     proof_option1: "पर्याय 1: {name} नावाची DNS {type} नोंद {value} मूल्यासह घाला",
     proof_option2: "पर्याय 2: {path} वर फक्त {content} असलेली मजकूर फाईल प्रकाशित करा",
     proof_network: "आम्हाला Evidara शी संपर्क साधता आला नाही.",
+    lang_label: "भाषा",
     what_to_do: "काय करावे", best_contact: "पुढील सर्वोत्तम संपर्क", next_contact: "पुढील संपर्क",
     locked_word: "लॉक", confidence_word: "खात्री", scanned_word: "स्कॅन केले", expires_word: "लिंक समाप्त",
     grade_word: "ग्रेड", provisional_word: "तात्पुरता ग्रेड", no_findings: "कोणतेही निष्कर्ष नाहीत",
@@ -220,6 +223,153 @@ const EFFORT_WORDS = {
 function sevWord(sev) { return SEV_WORDS[uiLang]?.[sev] || sev; }
 function confWord(conf) { return CONF_WORDS[uiLang]?.[conf] || conf; }
 function effortWord(text) { return EFFORT_WORDS[uiLang]?.[text] || text; }
+// Finding-title fallback in the UI language, generated from evidara/i18n.py.
+// The server normally sends fully localized findings; this map only guarantees
+// titles still switch language if a report fetch ever returns English text.
+const TITLE_WORDS = {
+  hi: {
+    "anonymous_sensitive_data": "एक एंडपॉइंट ने बिना लॉगिन के व्यक्तिगत या गोपनीय लगने वाले फ़ील्ड लौटाए",
+    "api_server_errors": "एंडपॉइंट्स ने सर्वर त्रुटियाँ लौटाईं",
+    "browser_check_unavailable": "ब्राउज़र-स्तर की जाँच नहीं चली",
+    "browser_errors": "लोड के दौरान ब्राउज़र त्रुटियाँ आईं",
+    "caa": "कोई CAA रिकॉर्ड नहीं मिला",
+    "cms_hint": "WordPress उपयोग में लगता है",
+    "code_cors_wildcard": "CORS हर मूल की अनुमति देता है",
+    "code_debug_on": "कोड में डिबग मोड सक्षम है",
+    "code_eval": "eval() या new Function() का उपयोग होता है",
+    "code_hardcoded_secret": "कोड में गुप्त पासवर्ड या कुंजी लिखी लगती है",
+    "code_html_injection": "चर से HTML डाला जाता है",
+    "code_scan_scope": "यह कोड स्कैन क्या कवर करता है",
+    "code_sql_concat": "डेटाबेस क्वेरी पाठ जोड़कर बनाई जाती है",
+    "code_tls_disabled": "प्रमाणपत्र जाँच बंद है",
+    "committed_env_file": "एक .env फ़ाइल रेपो में committed है",
+    "cookie_flags": "एक कुकी में सुरक्षा फ़्लैग गायब हैं",
+    "cors_reflects_origin": "कोई भी वेबसाइट यहाँ लॉगइन अनुरोध कर सकती है",
+    "cors_wildcard_code": "CORS हर मूल की अनुमति देता है",
+    "deep_check_incomplete": "गहरी जाँच पूरी नहीं हो सकी",
+    "dependency_check_incomplete": "निर्भरताएँ पूरी तरह नहीं जाँची जा सकीं",
+    "dkim": "सामान्य DKIM चयनकर्ता नहीं मिले",
+    "dmarc": "DMARC नीति नहीं मिली",
+    "dmarc_invalid": "DMARC नीति में समीक्षा आवश्यक है",
+    "dmarc_monitoring": "DMARC केवल निगरानी मोड में है",
+    "dns_lookup_incomplete": "एक DNS जाँच पूरी नहीं हो सकी",
+    "dnssec": "DNSSEC पुष्टि नहीं हुई",
+    "endpoints_observed": "पृष्ठ ने कुछ API एंडपॉइंट बुलाए",
+    "exposed_env_file": "एक .env फ़ाइल सार्वजनिक रूप से डाउनलोड योग्य है",
+    "exposed_git_folder": ".git फ़ोल्डर सार्वजनिक रूप से पठनीय है",
+    "frame_protection": "क्लिकजैकिंग सुरक्षा नहीं मिली",
+    "header_content-security-policy": "Content Security Policy नहीं मिली",
+    "header_cross-origin-embedder-policy": "Cross-Origin Embedder Policy गायब है",
+    "header_cross-origin-opener-policy": "Cross-Origin Opener Policy गायब है",
+    "header_permissions-policy": "Browser feature policy गायब है",
+    "header_referrer-policy": "Referrer policy गायब है",
+    "header_strict-transport-security": "HTTPS को स्थायी रखने की सेटिंग गायब है",
+    "header_x-content-type-options": "Content type सुरक्षा गायब है",
+    "hsts_disabled": "HSTS बंद है या अमान्य है",
+    "http_reachable": "वेबसाइट की जाँच नहीं हो सकी",
+    "http_status": "वेबसाइट ने त्रुटि प्रतिक्रिया भेजी",
+    "https": "वेबसाइट HTTPS से शुरू नहीं होती",
+    "legacy_tls": "पुराना TLS प्रोटोकॉल सक्षम है",
+    "mixed_content_hint": "एक असुरक्षित पृष्ठ संसाधन मिला",
+    "mta_sts": "MTA-STS नहीं मिला",
+    "mx": "कोई मेल एक्सचेंजर नहीं मिला",
+    "nosniff_invalid": "Content type सुरक्षा का मान असमर्थित है",
+    "ownership_verified": "डोमेन स्वामित्व सत्यापित हुआ",
+    "public_source_maps": "स्रोत मानचित्र सार्वजनिक रूप से उपलब्ध हैं",
+    "redirect_limit": "बहुत अधिक रीडायरेक्ट",
+    "request_loop": "पृष्ठ एक ही अनुरोध कई बार दोहराता है",
+    "secret_check_incomplete": "सार्वजनिक कोड केवल आंशिक रूप से जाँचा गया",
+    "security_txt": "कोई security.txt संपर्क नहीं मिला",
+    "security_txt_invalid": "security.txt की समीक्षा आवश्यक है",
+    "server_disclosure": "सर्वर तकनीक प्रकट होती है",
+    "slow_api": "कुछ एंडपॉइंट धीरे जवाब देते हैं",
+    "spf": "SPF रिकॉर्ड नहीं मिला",
+    "spf_multiple": "एक से अधिक SPF रिकॉर्ड मिले",
+    "spf_permissive": "SPF हर प्रेषक की अनुमति देता है",
+    "tls": "TLS जाँच पूरी नहीं हो सकी",
+    "tls_certificate_invalid": "TLS प्रमाणपत्र सत्यापन विफल रहा",
+    "tls_expired": "TLS प्रमाणपत्र समाप्त लगता है",
+    "tls_expiry": "TLS प्रमाणपत्र जल्द समाप्त होगा",
+    "tls_rpt": "TLS रिपोर्टिंग नहीं मिली",
+    "tls_valid": "TLS प्रमाणपत्र वर्तमान में वैध है",
+    "tls_weak_cipher": "कमजोर TLS सिफ़र का उपयोग हुआ",
+    "vulnerable_dependency": "कमजोर निर्भरता मिली",
+    "vulnerable_dependency_more": "और कमजोर पैकेज मिले"
+  },
+  mr: {
+    "anonymous_sensitive_data": "एका अंतिम बिंदूने लॉगिनशिवाय वैयक्तिक किंवा गुप्त दिसणारे फील्ड पाठवले",
+    "api_server_errors": "अंतिम बिंदूंनी सर्व्हर त्रुटी पाठवल्या",
+    "browser_check_unavailable": "ब्राउझर-स्तर तपासणी चालली नाही",
+    "browser_errors": "लोड होताना ब्राउझर त्रुटी आल्या",
+    "caa": "CAA नोंद सापडली नाही",
+    "cms_hint": "WordPress वापरात असल्याचे दिसते",
+    "code_cors_wildcard": "CORS प्रत्येक उगमाला परवानगी देतो",
+    "code_debug_on": "कोडमध्ये डीबग मोड सक्षम आहे",
+    "code_eval": "eval() किंवा new Function() वापरले जाते",
+    "code_hardcoded_secret": "कोडमध्ये गुप्त पासवर्ड किंवा की लिहिली असल्याचे दिसते",
+    "code_html_injection": "चलमधून HTML घातले जाते",
+    "code_scan_scope": "हे कोड स्कॅन काय व्यापते",
+    "code_sql_concat": "डेटाबेस क्वेरी मजकूर जोडून बनवली जाते",
+    "code_tls_disabled": "प्रमाणपत्र तपासणी बंद आहे",
+    "committed_env_file": ".env फाईल रेपोमध्ये कमिट केली आहे",
+    "cookie_flags": "एका कुकीमध्ये सुरक्षा ध्वज गायब आहेत",
+    "cors_reflects_origin": "कोणतीही वेबसाइट इथे लॉगिन विनंत्या करू शकते",
+    "cors_wildcard_code": "CORS प्रत्येक उगमाला परवानगी देतो",
+    "deep_check_incomplete": "सखोल तपासणी पूर्ण होऊ शकली नाही",
+    "dependency_check_incomplete": "अवलंबित्व पूर्ण तपासता आले नाही",
+    "dkim": "सामान्य DKIM निवडक सापडले नाहीत",
+    "dmarc": "DMARC धोरण सापडले नाही",
+    "dmarc_invalid": "DMARC धोरण तपासणी आवश्यक आहे",
+    "dmarc_monitoring": "DMARC फक्त निरीक्षण मोडमध्ये आहे",
+    "dns_lookup_incomplete": "एका DNS तपासणी पूर्ण होऊ शकली नाही",
+    "dnssec": "DNSSEC पुष्टी झाली नाही",
+    "endpoints_observed": "पृष्ठाने काही API अंतिम बिंदू बोलावले",
+    "exposed_env_file": ".env फाईल सार्वजनिकपणे डाउनलोड होऊ शकते",
+    "exposed_git_folder": ".git फोल्डर सार्वजनिकपणे वाचता येतो",
+    "frame_protection": "क्लिकजॅकिंग सुरक्षा सापडली नाही",
+    "header_content-security-policy": "Content Security Policy सापडली नाही",
+    "header_cross-origin-embedder-policy": "Cross-Origin Embedder Policy गायब आहे",
+    "header_cross-origin-opener-policy": "Cross-Origin Opener Policy गायब आहे",
+    "header_permissions-policy": "Browser feature policy गायब आहे",
+    "header_referrer-policy": "Referrer policy गायब आहे",
+    "header_strict-transport-security": "HTTPS कायम ठेवण्याची सेटिंग गायब आहे",
+    "header_x-content-type-options": "Content type सुरक्षा गायब आहे",
+    "hsts_disabled": "HSTS बंद आहे किंवा अवैध आहे",
+    "http_reachable": "वेबसाइट तपासता आली नाही",
+    "http_status": "वेबसाइटने त्रुटी प्रतिसाद पाठवला",
+    "https": "वेबसाइट HTTPS वरून सुरू होत नाही",
+    "legacy_tls": "जुना TLS प्रोटोकॉल सक्षम आहे",
+    "mixed_content_hint": "एक असुरक्षित पृष्ठ संसाधन सापडले",
+    "mta_sts": "MTA-STS सापडला नाही",
+    "mx": "मेल एक्सचेंजर सापडला नाही",
+    "nosniff_invalid": "Content type सुरक्षा मूल्य असमर्थित आहे",
+    "ownership_verified": "डोमेन मालकी पडताळली",
+    "public_source_maps": "स्रोत नकाशे सार्वजनिकपणे उपलब्ध आहेत",
+    "redirect_limit": "खूप जास्त रीडायरेक्ट",
+    "request_loop": "पृष्ठ एकच विनंती अनेकदा करतो",
+    "secret_check_incomplete": "सार्वजनिक कोड फक्त अंशतः तपासला गेला",
+    "security_txt": "security.txt संपर्क सापडला नाही",
+    "security_txt_invalid": "security.txt तपासणी आवश्यक आहे",
+    "server_disclosure": "सर्व्हर तंत्रज्ञान उघड होते",
+    "slow_api": "काही अंतिम बिंदू हळूहळू प्रतिसाद देतात",
+    "spf": "SPF नोंद सापडली नाही",
+    "spf_multiple": "एकापेक्षा जास्त SPF नोंदी सापडल्या",
+    "spf_permissive": "SPF प्रत्येक पाठवणाऱ्याला परवानगी देतो",
+    "tls": "TLS तपासणी पूर्ण होऊ शकली नाही",
+    "tls_certificate_invalid": "TLS प्रमाणपत्र पडताळणी अयशस्वी झाली",
+    "tls_expired": "TLS प्रमाणपत्र कालबाह्य झाल्याचे दिसते",
+    "tls_expiry": "TLS प्रमाणपत्र लवकर कालबाह्य होणार आहे",
+    "tls_rpt": "TLS अहवाल सापडला नाही",
+    "tls_valid": "TLS प्रमाणपत्र सध्या वैध आहे",
+    "tls_weak_cipher": "कमकुवत TLS सायफर वापरला गेला",
+    "vulnerable_dependency": "कमकुवत अवलंबित्व सापडले",
+    "vulnerable_dependency_more": "आणखी कमकुवत पॅकेजेस सापडले"
+  },
+};
+function displayTitle(checkId, title) {
+  return TITLE_WORDS[uiLang]?.[checkId] || title;
+}
+
 function localeTag() { return uiLang === "hi" ? "hi-IN" : uiLang === "mr" ? "mr-IN" : "en"; }
 function unlockText(report) {
   if (uiLang === "hi") {
@@ -241,14 +391,17 @@ function applyLang(lang) {
   try { localStorage.setItem("evidara-lang", uiLang); } catch { /* private mode */ }
   if (currentAnalysis) renderAnalysis(currentAnalysis);
   // Re-fetch the open report so finding titles/explanations/fixes switch language too.
-  if (currentReportId && reportSection && !reportSection.hidden) {
-    const reportId = currentReportId;
-    const version = ++reportLoadVersion;
-    fetch(`/api/scans/${encodeURIComponent(reportId)}?lang=${encodeURIComponent(uiLang)}`)
-      .then((response) => (response.ok ? response.json() : null))
-      .then((report) => { if (report && version === reportLoadVersion) renderReport(report, false); })
-      .catch(() => { /* keep the current-language report on screen */ });
-  }
+  // Any failure here leaves the UI language switched (titles fall back client-side).
+  try {
+    if (currentReportId && reportSection && !reportSection.hidden) {
+      const reportId = currentReportId;
+      const version = ++reportLoadVersion;
+      fetch(`/api/scans/${encodeURIComponent(reportId)}?lang=${encodeURIComponent(uiLang)}`)
+        .then((response) => (response.ok ? response.json() : null))
+        .then((report) => { if (report && version === reportLoadVersion) renderReport(report, false); })
+        .catch(() => { /* keep the current-language report on screen */ });
+    }
+  } catch { /* language switching itself must never fail */ }
 }
 
 function el(tag, className, text) {
@@ -299,7 +452,7 @@ function renderFinding(item) {
   const chips = el("div", "chips");
   chips.append(chip(sevWord(item.severity), item.severity));
   chips.append(item.locked ? chip(t("locked_word"), "locked") : chip(`${confWord(item.confidence)} ${t("confidence_word")}`, "proof"));
-  card.append(chips, el("h4", "", item.title), el("p", "", item.explanation));
+  card.append(chips, el("h4", "", displayTitle(item.check_id, item.title)), el("p", "", item.explanation));
   if (!item.locked) {
     const fix = el("div", "fix");
     fix.append(el("strong", "", t("what_to_do")), el("span", "", item.fix));
@@ -330,7 +483,7 @@ function renderAnalysis(analysis) {
     const body = el("div");
     const chips = el("div", "chips");
     chips.append(chip(sevWord(step.severity), step.severity), chip(`${confWord(step.confidence)} ${t("confidence_word")}`, "proof"), chip(effortWord(step.effort), "info"));
-    body.append(el("strong", "", step.title), chips, el("p", "owner", `${t("next_contact")}: ${step.owner}`));
+    body.append(el("strong", "", displayTitle(step.check_id, step.title)), chips, el("p", "owner", `${t("next_contact")}: ${step.owner}`));
     item.append(el("span", "rank", String(step.rank)), body);
     return item;
   }));

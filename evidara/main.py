@@ -147,6 +147,10 @@ async def privacy_headers(request: Request, call_next):
     if (request.url.path.startswith(("/api/scans", "/api/code-scans", "/api/scan-jobs"))
             or request.url.path in ("/api/ready", "/api/verification")):
         response.headers["Cache-Control"] = "no-store"
+    elif request.url.path == "/" or request.url.path.startswith("/static/"):
+        # Page and assets must revalidate so updates (e.g. frontend fixes)
+        # reach returning visitors immediately instead of stale browser cache.
+        response.headers["Cache-Control"] = "no-cache"
     return response
 
 
